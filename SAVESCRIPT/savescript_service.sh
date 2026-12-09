@@ -1,7 +1,7 @@
 # savescript_service.sh - start, stop, autostart and uninstall for SaveScript.
 # savescript_ctl.sh sources this file (and savescript_watch.sh does too); it uses the
-# ctl's helpers and variables (R, RUN, PROC, BOOTF, WATCH, BOOT_LINE, SH, W, log, say,
-# lock_snap, label_of, ...). POSIX sh (mksh, dash).
+# ctl's helpers and variables (R, RUN, PROC, BOOTF, WATCH, BOOT_LINE, SH, W, WLOCK, log,
+# say, lock_snap, watcher_alive, label_of, ...). POSIX sh (mksh, dash).
 #
 # The watcher runs from /data/local/tmp/savescript, so it does not depend on internal
 # storage being mounted at boot. /data/boot_start.sh is shared with AynRamScript, which
@@ -9,20 +9,10 @@
 # and stop. SaveScript owns exactly one line there (BOOT_LINE), which never contains
 # "dropcache_body", and leaves every other line as it is.
 
-WLOCK=$R$RUN/watch.lock
-WPIDF=$R$RUN/watch.pid
 BLOCK=$R$RUN/boot.lock
 WANTF=$R$RUN/autostart.on
 HOMEF=$R$RUN/home
 RUN_FILES="savescript_watch.sh savescript_ctl.sh savescript_service.sh savescript_restore.sh savescript_resolve.sh savescript.conf.example"
-
-# True when pid $1 is alive and its command line names savescript_watch. One-shot
-# savescript_ctl.sh runs (now, restore, ...) never match.
-watcher_alive() {
-  case $1 in ''|*[!0-9]*) return 1 ;; esac
-  kill -0 "$1" 2>/dev/null || return 1
-  tr '\000' ' ' < "$R$PROC/$1/cmdline" 2>/dev/null | grep -q savescript_watch
-}
 
 # The running watcher's pid, or nothing.
 watch_pid() {

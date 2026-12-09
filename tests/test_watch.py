@@ -1,6 +1,8 @@
 """The watcher (savescript_watch.sh) and start, stop, autostart, uninstall."""
 import os
 import re
+import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -230,30 +232,46 @@ def test_single_instance(saves):
     assert saves.watch_pid() == pid and alive(pid)
 
 
-def test_stale_lock_with_dead_pid(saves):
-    conf(saves)
-    lock = saves.dev(RUN + "/watch.lock")
+def stale_lock(device, pid, cmdline):
+    lock = device.dev(RUN + "/watch.lock")
     os.makedirs(lock)
     with open(lock + "/pid", "w") as f:
-        f.write("999999\n")
-    saves.put("/proc/999999/cmdline", f"sh {RUN}/savescript_watch.sh")
+        f.write(f"{pid}\n")
+    device.put(f"/proc/{pid}/cmdline", cmdline)
+
+
+def test_stale_lock_with_dead_pid(saves):
+    conf(saves)
+    stale_lock(saves, 999999, f"sh {RUN}/savescript_watch.sh")
     pid = start(saves)
     assert pid != 999999
-    assert saves.wait_log(r"watch: stale lock \(pid 999999\) removed")
+    assert saves.wait_log(r"watch: ended unexpectedly \(pid 999999\)$")
+
+
+def test_boot_line_takes_over_a_stale_lock(saves):
+    """With no ctl run first (autostart after a restart), the watcher clears the lock itself."""
+    conf(saves)
+    assert saves.run("autostart", "on").returncode == 0
+    stale_lock(saves, 999999, f"sh {RUN}/savescript_watch.sh")
+    p = subprocess.Popen([SHELL, saves.dev(f"{RUN}/savescript_watch.sh")], env=saves.env(),
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        assert saves.wait_log(r"watch: stale lock \(pid 999999\) removed")
+        watching(saves)
+        assert saves.watch_pid() == p.pid
+    finally:
+        p.terminate()
+        p.wait(timeout=10)
 
 
 def test_watch_match_never_matches_a_now_run(saves):
     """A live pid whose command line is a one-shot ctl run is not the watcher."""
     conf(saves)
     me = os.getpid()
-    lock = saves.dev(RUN + "/watch.lock")
-    os.makedirs(lock)
-    with open(lock + "/pid", "w") as f:
-        f.write(f"{me}\n")
-    saves.put(f"/proc/{me}/cmdline", f"sh\0{saves.here}/savescript_ctl.sh\0now\0fake\0close\0")
+    stale_lock(saves, me, f"sh\0{saves.here}/savescript_ctl.sh\0now\0fake\0close\0")
     pid = start(saves)
     assert pid != me
-    assert saves.wait_log(rf"watch: stale lock \(pid {me}\) removed")
+    assert saves.wait_log(rf"watch: ended unexpectedly \(pid {me}\)$")
 
 
 @pytest.mark.skipif(not LINUX_PROC, reason="needs a real /proc")
@@ -307,6 +325,97 @@ def test_status_while_running(saves):
     assert st["state"] == f"running (pid {pid})" and "reason=close" in st["tail"]
     saves.run("stop")
     assert saves.status()["state"] == "stopped"
+
+
+# ---- a watcher killed without its trap (the firmware's root service restarting) ----
+
+def kill_watcher(pid):
+    os.kill(pid, signal.SIGKILL)
+    end = time.time() + 10
+    while alive(pid) and time.time() < end:
+        time.sleep(0.05)
+    assert not alive(pid)
+
+
+def unexpected(device, pid=None):
+    return device.wait_log(rf"watch: ended unexpectedly \(pid {pid or '[0-9]+'}\)$", timeout=0)
+
+
+def test_report_after_the_watcher_was_killed(saves):
+    conf(saves)
+    pid = start(saves)
+    watching(saves)
+    kill_watcher(pid)
+    assert saves.status()["state"] == f"running (pid {pid})"
+    assert saves.watch_pid() == pid
+    assert saves.run("report").returncode == 0
+    state = saves.status()["state"]
+    assert state == f"watcher ended unexpectedly; report written to {saves.here}/savescript_report.txt"
+    # ThorSM: not a running state, not a failure.
+    assert not state.startswith("running") and "failed" not in state
+    assert len(unexpected(saves, pid)) == 1
+    assert saves.watch_pid() is None
+    for name in ("watch.lock", "watch.pid", "watch.state", f"watch.work.{pid}"):
+        assert not os.path.exists(saves.dev(f"{RUN}/{name}")), name
+    # Noted once: the next command's line is its own.
+    assert saves.run("report").returncode == 0
+    assert saves.status()["state"] == f"report written to {saves.here}/savescript_report.txt"
+    assert len(unexpected(saves)) == 1
+
+
+def test_killed_watcher_noticed_by_the_status_line(saves):
+    """The lock is gone, so only the status line is left to tell."""
+    conf(saves)
+    pid = start(saves)
+    watching(saves)
+    kill_watcher(pid)
+    shutil.rmtree(saves.dev(RUN + "/watch.lock"))
+    assert saves.run("stop").returncode == 0
+    assert saves.status()["state"] == "watcher ended unexpectedly; stopped"
+    assert len(unexpected(saves, pid)) == 1
+
+
+def test_killed_watcher_noticed_by_its_lock(saves):
+    """The status line was rewritten after the start, so only the lock is left to tell."""
+    conf(saves)
+    pid = start(saves)
+    watching(saves)
+    assert saves.run("list").returncode == 0
+    kill_watcher(pid)
+    assert saves.run("now").returncode == 0
+    assert saves.status()["state"].startswith("watcher ended unexpectedly; now: ")
+    assert len(unexpected(saves, pid)) == 1
+    assert saves.watch_pid() is None
+
+
+def test_start_after_the_watcher_was_killed(saves):
+    conf(saves)
+    old = start(saves)
+    watching(saves)
+    kill_watcher(old)
+    new = start(saves)
+    assert new != old and alive(new)
+    lines = saves.log_lines()
+    noted = [i for i, x in enumerate(lines) if x.endswith(f"watch: ended unexpectedly (pid {old})")]
+    started = next(i for i, x in enumerate(lines) if f"watch: started (pid {new})" in x)
+    assert len(noted) == 1 and noted[0] < started, lines
+    assert not saves.wait_log(r"stale lock", timeout=0)
+    assert not os.path.exists(saves.dev(f"{RUN}/watch.work.{old}"))
+    assert len(saves.wait_log(r"watch: watching fake", count=2)) == 2
+    assert saves.status()["state"] == f"running (pid {new})"
+
+
+def test_a_normal_stop_is_never_unexpected(saves):
+    conf(saves)
+    start(saves)
+    watching(saves)
+    start(saves)
+    assert len(saves.wait_log(r"watch: watching fake", count=2)) == 2
+    for cmd in ("stop", "report", "list", "stop", "start", "stop"):
+        assert saves.run(cmd).returncode == 0, cmd
+        assert "unexpectedly" not in saves.status()["state"], cmd
+    assert saves.status()["state"] == "stopped"
+    assert not saves.wait_log(r"unexpectedly", timeout=0)
 
 
 def test_start_without_watch_file_fails(saves):
