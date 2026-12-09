@@ -635,6 +635,74 @@ def test_start_installs_new_code_and_logs_it_once(saves):
     assert open(run_resolver).read() == open(here_resolver).read()
 
 
+# ---- the run folder's owner and mode ----
+
+def run_mode(device):
+    return os.stat(device.dev(RUN)).st_mode & 0o777
+
+
+def run_watcher_once(device, **env):
+    """The watcher started straight from the run folder, for one check."""
+    return subprocess.run([SHELL, device.dev(f"{RUN}/savescript_watch.sh")],
+                          env=dict(device.env(), SB_WATCH_MAX="1", **env), capture_output=True, text=True, timeout=60)
+
+
+def test_run_folder_is_made_700(saves):
+    assert saves.run("report").returncode == 0
+    assert run_mode(saves) == 0o700
+    assert not [line for line in saves.log_lines() if "fixed" in line]
+
+
+def test_wrong_run_folder_mode_is_fixed_and_logged(saves):
+    os.makedirs(saves.dev(RUN))
+    os.chmod(saves.dev(RUN), 0o755)
+    assert saves.run("now").returncode == 0, saves.log()
+    assert run_mode(saves) == 0o700
+    assert saves.log_lines()[0].endswith(f"fixed {RUN} (was owner {os.getuid()}, mode 755)")
+    assert len(saves.snaps("fake")) == 1
+
+
+def test_watcher_start_fixes_the_run_folder(saves):
+    conf(saves)
+    assert saves.run("autostart", "on").returncode == 0, saves.log()  # installs the code
+    os.chmod(saves.dev(RUN), 0o777)
+    r = run_watcher_once(saves)
+    assert r.returncode == 0, r.stdout + r.stderr + saves.log()
+    assert run_mode(saves) == 0o700
+    assert saves.wait_log(rf"watch: fixed {RUN} \(was owner {os.getuid()}, mode 777\)$", timeout=0)
+    assert saves.wait_log(r"watch: started", timeout=0)
+
+
+@pytest.mark.skipif(os.getuid() == 0, reason="root can give the folder to root")
+def test_run_folder_that_cannot_be_fixed_is_refused(saves):
+    conf(saves)
+    assert saves.run("autostart", "on").returncode == 0, saves.log()
+    saves.extra_env["SB_RUN_UID"] = "0"  # it must be root's, and the test user can't chown it
+    r = saves.run("now")
+    assert r.returncode == 1
+    why = f"{RUN} has owner {os.getuid()} and mode 700, which cannot be fixed"
+    assert saves.log_lines()[-1].endswith(f"error {why}")
+    assert saves.status()["state"] == f"now refused: {why}"
+    assert saves.snaps("fake") == []
+    assert saves.run("start").returncode == 1 and saves.watch_pid() is None
+    r = run_watcher_once(saves)
+    assert r.returncode == 1
+    assert saves.log_lines()[-1].endswith(f"error watch: {RUN} has owner {os.getuid()}, mode 700, which cannot be fixed; not starting")
+    assert not saves.wait_log(r"watch: started", timeout=0)
+
+
+def test_run_folder_link_is_refused(saves):
+    elsewhere = saves.dev("/data/local/elsewhere")
+    os.makedirs(elsewhere)
+    os.makedirs(os.path.dirname(saves.dev(RUN)), exist_ok=True)
+    os.symlink(elsewhere, saves.dev(RUN))
+    r = saves.run("now")
+    assert r.returncode == 1
+    assert saves.status()["state"] == f"now refused: {RUN} is a link"
+    assert os.listdir(elsewhere) == []  # no work files, no log written through the link
+    assert saves.snaps("fake") == []
+
+
 # ---- start replaces a running watcher ----
 
 def test_start_from_another_folder_replaces_the_watcher(saves):

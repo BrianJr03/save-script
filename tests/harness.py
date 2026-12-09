@@ -21,6 +21,7 @@ PACKAGE = os.path.join(ROOT, "SAVESCRIPT")
 RUN = "/data/local/tmp/savescript"
 REAL_TAR = shutil.which("tar")
 REAL_LS = shutil.which("ls")
+REAL_CHMOD = shutil.which("chmod")
 
 SHIM_NAMES = ("am", "dumpsys", "pidof", "getprop", "chown", "chmod", "chcon", "restorecon", "input", "pm")
 
@@ -34,6 +35,8 @@ SHIM_BODY = {
     # With a <name>.linger file the process is still there for one more pidof.
     "am": 'if [ "$1" = force-stop ] && [ ! -e "$SB_ROOT/../stubborn" ] && [ ! -e "$SB_ROOT/../pids/$2.linger" ]; then\n'
           '  rm -f "$SB_ROOT/../pids/$2"\nfi\n',
+    # chmod is real (logged like the others): the run folder's mode is checked.
+    "chmod": f'exec "{REAL_CHMOD}" "$@"\n',
     # pm path lists every package as installed unless $SB_ROOT/../uninstalled/<name> exists.
     "pm": 'if [ "$1" = path ] && [ ! -e "$SB_ROOT/../uninstalled/$2" ]; then echo "package:/data/app/$2/base.apk"; fi\n',
     # pidof prints the pids in $SB_ROOT/../pids/<name> and logs what it answered.
@@ -229,7 +232,9 @@ exec "{REAL_TAR}" "$@"
         # COPYFILE_DISABLE: macOS tar would add ._ AppleDouble files.
         # The watcher knobs: fast checks, a cap so no test leaves one running, and a
         # fake /proc/<pid>/cmdline so "savescript_watch" matching works without /proc.
+        # SB_RUN_UID: the run folder belongs to the test user, not root.
         env = dict(os.environ, SB_ROOT=self.root, SB_SHIMLOG=self.shimlog, COPYFILE_DISABLE="1", SB_STOP_WAIT="1",
+                   SB_RUN_UID=str(os.getuid()),
                    SB_SH=SHELL, SB_FAKE_PROC="1", SB_WATCH_POLL="0.1", SB_WATCH_MAX="600", SB_BOOT_WAIT="20",
                    SB_INTERVAL_UNIT="1", PATH=self.shims + os.pathsep + os.environ["PATH"])
         env.update(self.extra_env)

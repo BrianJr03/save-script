@@ -245,7 +245,9 @@ def test_sd_card_skips_owner_fix(device):
     device.put("/storage/3A0D-5000/Emu/saves/x.sav", "changed")
     assert device.run("restore", "sd", snap).returncode == 0, device.log()
     assert read(device, "/storage/3A0D-5000/Emu/saves/x.sav") == "x"
-    assert not calls(device, "chown ") and not calls(device, "chcon ")
+    # The only chown is the run folder's own (made root's), never a restored file's.
+    assert [c for c in device.shim_calls() if c.startswith("chown ")] == [f"chown 0:0 {device.dev(RUN)}"]
+    assert not calls(device, "chcon ")
     assert re.search(r"owner sd fixed=0 skipped=1 label=none$", device.log(), re.M)
 
 
