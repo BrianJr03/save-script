@@ -141,7 +141,11 @@ were added after the snapshot, and games the snapshot doesn't have, are left alo
    if nothing changed since the last one. It covers every game, chosen or not
    (`games=*` in its `.meta`). If it fails, nothing changes.
 4. The files are copied into place and keep their modified times from the snapshot, so
-   the next backup sees nothing new. New files and folders get the owner, permissions and
+   the next backup sees nothing new. Each file is written to a temporary file in its folder
+   and then renamed over the old one, and right before that SaveScript checks again that
+   no folder on the way is a link; if one is, it stops there
+   (`error <emu> unsafe target: ... is a link`), and the pre-restore snapshot has the files
+   from before. New files and folders get the owner, permissions and
    SELinux label of the folder they go into (`chcon`, or `restorecon` when `chcon` is
    missing); replaced files keep their permissions. On an SD card (exFAT) there are no
    owners or labels, so this step is skipped.

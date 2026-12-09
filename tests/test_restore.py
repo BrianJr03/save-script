@@ -1,6 +1,7 @@
 import io
 import os
 import re
+import shutil
 import tarfile
 import time
 
@@ -303,6 +304,70 @@ def test_tarless_folder_restore(saves):
     assert read(saves, f"{SAVES}/sub/game2.srm") == "save-2"
     pre = RESTORE_RE.match(saves.log_lines()[-1]).group(2)
     assert saves.meta("fake", pre)[0]["format"] == "dir"
+
+
+# ---- between checking the targets and copying (#49) ----
+
+def two_folders(device):
+    """Saves in two folders, A and B, backed up; then both edited."""
+    device.put(f"{SAVES}/A/x.srm", "x-1")
+    device.put(f"{SAVES}/B/y.srm", "y-1")
+    device.run("now")
+    snap = first_snap(device)
+    device.put(f"{SAVES}/A/x.srm", "x-2")
+    device.put(f"{SAVES}/B/y.srm", "y-2")
+    return snap
+
+
+def swap_on_first_copy(device, outside, what):
+    """A cp that, on the restore's first copy, turns the other folder (what=folder) or the
+    other folder's save (what=file) into a link to 'outside', then copies as usual."""
+    real = shutil.which("cp")
+    base = device.dev(SAVES)
+    flag = os.path.join(device.tmp, "swapped")
+    body = (
+        f'case "$2" in *.restore.*) ;; *) exec "{real}" "$@" ;; esac\n'
+        f'if [ ! -e "{flag}" ]; then\n'
+        f'  : > "{flag}"\n'
+        '  case "$2" in */saves/A/*) d=B; f=y.srm ;; *) d=A; f=x.srm ;; esac\n'
+        f'  if [ {what} = folder ]; then mv "{base}/$d" "{base}/$d.moved"; ln -s "{outside}" "{base}/$d"\n'
+        f'  else rm -f "{base}/$d/$f"; ln -s "{outside}/$f" "{base}/$d/$f"; fi\n'
+        'fi\n'
+        f'exec "{real}" "$@"\n'
+    )
+    device.shim("cp", body)
+
+
+@pytest.mark.parametrize("what", ["folder", "file"])
+def test_link_made_between_plan_and_copy_is_refused(device, tmp_path, what):
+    snap = two_folders(device)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    swap_on_first_copy(device, str(outside), what)
+    r = device.run("restore", "fake", snap)
+    assert r.returncode == 1, device.log()
+    line = device.log_lines()[-1]
+    assert re.search(r" error fake unsafe target: /data/media/0/Fake/saves/[AB](/[xy]\.srm)? is a link, "
+                     r"copy stopped after [01] files; pre-restore snapshot \S+-prerestore has", line), line
+    assert os.listdir(outside) == [], "nothing may be written through the link"
+    for d, _, files in os.walk(device.dev(SAVES)):
+        assert not [f for f in files if ".restore." in f], (d, files)
+
+
+def test_files_are_replaced_by_rename_and_keep_their_mode(saves):
+    saves.run("now")
+    snap = first_snap(saves)
+    target = saves.dev(f"{SAVES}/game one.srm")
+    saves.put(f"{SAVES}/game one.srm", "edited")
+    os.chmod(target, 0o640)
+    before = os.stat(target).st_ino
+    assert saves.run("restore", "fake", snap).returncode == 0, saves.log()
+    assert read(saves, f"{SAVES}/game one.srm") == "save-1"
+    assert os.stat(target).st_ino != before, "a new file renamed over the old one"
+    # chmod is a logging shim here: the replaced file's mode was put on the temp file.
+    assert [c for c in saves.shim_calls() if re.fullmatch(r"chmod 640 .*/\.game one\.srm\.restore\.\d+", c)]
+    for d, _, files in os.walk(saves.dev(SAVES)):
+        assert not [f for f in files if ".restore." in f], (d, files)
 
 
 def test_restore_bad_input(saves):

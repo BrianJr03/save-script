@@ -200,19 +200,45 @@ plan_restore() {
   done < "$W/inroot"
 }
 
-# Copies with plain cp (cp -p would also copy the archive's owner and mode), then gives
-# each file the snapshot's modified time, so the next backup does not see a change. Best
-# effort: where a file system refuses it, the hash check still finds nothing changed.
+# True when neither $1 (relative to the root) nor any folder on the way to it is a link.
+no_link_on_path() {
+  q=$1
+  while [ -n "$q" ]; do
+    [ -L "$R/$q" ] && { WHY="/$q is a link"; return 1; }
+    case $q in */*) q=${q%/*} ;; *) q= ;; esac
+  done
+  return 0
+}
+
+# A folder on the way can turn into a link after plan_restore, so each target is checked
+# again right before it is written, and once more before the rename. A file is copied to
+# a temp file in its target folder with plain cp (cp -p would also copy the archive's
+# owner and mode), gets the snapshot's modified time (best effort: where a file system
+# refuses it, the hash check still finds nothing changed) and, when it replaces a file,
+# that file's mode; then it is renamed over the target, so the target is replaced in one
+# step. -> WHY when a link stopped it.
 apply_restore() {
-  RESTORED=0
+  RESTORED=0; WHY=
   while IFS="$TAB" read -r ty new ref p; do
+    no_link_on_path "$p" || return 1
     if [ "$ty" = d ]; then
       mkdir "$R/$p" 2>/dev/null || [ -d "$R/$p" ] || return 1
-    else
-      cp "$SRC/$p" "$R/$p" 2>/dev/null || return 1
-      touch -r "$SRC/$p" "$R/$p" 2>/dev/null
-      RESTORED=$((RESTORED + 1))
+      continue
     fi
+    tmp=$R/${p%/*}/.${p##*/}.restore.$$
+    mode=
+    if [ "$new" = 0 ]; then
+      case $STAT_KIND in
+        c) mode=$(stat -c %a "$R/$p" 2>/dev/null) ;;
+        f) mode=$(stat -f %Lp "$R/$p" 2>/dev/null) ;;
+      esac
+    fi
+    rm -f "$tmp"
+    cp "$SRC/$p" "$tmp" 2>/dev/null || { rm -f "$tmp"; return 1; }
+    touch -r "$SRC/$p" "$tmp" 2>/dev/null
+    [ -n "$mode" ] && chmod "$mode" "$tmp" 2>/dev/null
+    if ! no_link_on_path "$p" || ! mv -f "$tmp" "$R/$p" 2>/dev/null; then rm -f "$tmp"; return 1; fi
+    RESTORED=$((RESTORED + 1))
   done < "$W/plan"
 }
 
@@ -329,7 +355,7 @@ restore_emu() {
   esac
 
   plan_restore || { rfail "unsafe target: $WHY, nothing changed"; return 1; }
-  apply_restore || { rfail "copy failed after $RESTORED files; pre-restore snapshot $pre has the files from before"; return 1; }
+  apply_restore || { rfail "${WHY:+unsafe target: $WHY, }copy stopped after $RESTORED files; pre-restore snapshot $pre has the files from before"; return 1; }
   fix_owners "$remu"
 
   warn=none
