@@ -105,7 +105,7 @@ while Android keeps its process in the foreground or visible (an `oom_score_adj`
 a close it waits `SETTLE` seconds and takes a snapshot (`reason=close`). While an emulator
 stays open, it takes one every `INTERVAL` minutes (`reason=interval`). Unchanged saves are
 skipped as usual. It leaves an emulator alone while a restore of it runs, and it re-reads
-the config whenever you change it.
+the config whenever you change it, even when an edit keeps the file's size and date.
 
 `stop` ends the watcher (it is killed if it does not stop within 10 seconds).
 
