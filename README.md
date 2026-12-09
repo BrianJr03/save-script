@@ -135,7 +135,12 @@ were added after the snapshot, and games the snapshot doesn't have, are left alo
 1. The snapshot is unpacked into a private folder and checked. Every file must sit under
    one of the emulator's save folders (and state folders, if the snapshot has states).
    Absolute paths, `..`, links and special files are refused. If anything fails, the log
-   says `error <emu> unsafe snapshot` and nothing changes.
+   says `error <emu> unsafe snapshot` and nothing changes. Then the unpacked files are
+   checked against the file list in the `.meta`: the same files, each with the same hash.
+   A file missing, added or different logs `error <emu> snapshot damaged`, and nothing
+   changes. A snapshot made without `md5sum` or `sha1sum` has no hashes; its files are
+   checked by size, and the log says `warn <emu> snapshot <id> has no hashes to check,
+   checked sizes`.
 2. The emulator is force-stopped. If it is still running after 10 seconds, nothing changes.
 3. A pre-restore snapshot (id ending in `-prerestore`) is taken of the current files, even
    if nothing changed since the last one. It covers every game, chosen or not
