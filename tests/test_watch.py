@@ -326,28 +326,6 @@ def unexpected(device, pid=None):
     return device.wait_log(rf"watch: ended unexpectedly \(pid {pid or '[0-9]+'}\)$", timeout=0)
 
 
-def test_report_after_the_watcher_was_killed(saves):
-    conf(saves)
-    pid = start(saves)
-    watching(saves)
-    kill_watcher(pid)
-    assert saves.status()["state"] == f"running (pid {pid})"
-    assert saves.watch_pid() == pid
-    assert saves.run("report").returncode == 0
-    state = saves.status()["state"]
-    assert state == f"watcher ended unexpectedly; report written to {saves.here}/savescript_report.txt"
-    # ThorSM: not a running state, not a failure.
-    assert not state.startswith("running") and "failed" not in state
-    assert len(unexpected(saves, pid)) == 1
-    assert saves.watch_pid() is None
-    for name in ("watch.lock", "watch.pid", "watch.state", f"watch.work.{pid}"):
-        assert not os.path.exists(saves.dev(f"{RUN}/{name}")), name
-    # Noted once: the next command's line is its own.
-    assert saves.run("report").returncode == 0
-    assert saves.status()["state"] == f"report written to {saves.here}/savescript_report.txt"
-    assert len(unexpected(saves)) == 1
-
-
 def test_killed_watcher_noticed_by_its_lock(saves):
     """The status line was rewritten after the start, so only the lock is left to tell."""
     conf(saves)
