@@ -216,10 +216,14 @@ AZ_BASE = "/storage/3A0D-5000/Ayn Thor/Azahar"
 
 def thor_sdmc(root):
     """The top of sdmc as found on the user's Thor, plus luma and a loose file."""
-    for d in ("Nintendo 3DS", "3ds", "CTGP-7savebak", "sm64ds", "luma", "Screenshots", "cheats"):
+    for d in ("Nintendo 3DS", "CTGP-7savebak", "sm64ds", "luma", "Screenshots", "cheats"):
         mkdir(root, f"{AZ_BASE}/sdmc/{d}")
     for d in ("savefs", "gamefs", "MyStuff", "config"):
         mkdir(root, f"{AZ_BASE}/sdmc/CTGP-7/{d}")
+    for d in ("3ds/sm64ds", "3ds/MK64/.mk64-3ds-installer", "3ds/MK64/dump"):
+        mkdir(root, f"{AZ_BASE}/sdmc/{d}")
+    for f in ("3ds/dspfirm.cdc", "3ds/MK64/eeprom.bin", "3ds/MK64/mk64.z64", "3ds/MK64/mk64.o2r"):
+        put(root, f"{AZ_BASE}/sdmc/{f}", "x")
     put(root, f"{AZ_BASE}/sdmc/boot.3dsx", "x")
     prefs(root, "io.github.azaharplus.android", f'<string name="CITRA_DIRECTORY">{AZAHAR_URI}</string>\n')
 
@@ -228,8 +232,10 @@ def test_azahar_leaves_out_mods_and_homebrew(shell, root):
     thor_sdmc(root)
     out = run(shell, root, "sb_res_azahar_saves", "io.github.azaharplus.android")
     assert out[:2] == [f"{AZ_BASE}/sdmc", f"{AZ_BASE}/nand"]
-    left_out = ("3ds", "sm64ds", "luma", "Screenshots", "cheats", "boot.3dsx",
-                "CTGP-7/gamefs", "CTGP-7/MyStuff", "CTGP-7/config")
+    left_out = ("sm64ds", "luma", "Screenshots", "cheats", "boot.3dsx",
+                "CTGP-7/gamefs", "CTGP-7/MyStuff", "CTGP-7/config",
+                "3ds/sm64ds", "3ds/dspfirm.cdc", "3ds/MK64/.mk64-3ds-installer", "3ds/MK64/dump",
+                "3ds/MK64/mk64.z64", "3ds/MK64/mk64.o2r")
     assert sorted(out[2:]) == sorted(f"-{AZ_BASE}/sdmc/{n}" for n in left_out)
 
 

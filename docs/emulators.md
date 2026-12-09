@@ -66,8 +66,8 @@ folders exist.
   in the emulator to have SaveScript cover it.
 - RetroArch per-core or per-game overrides that change the save folder aren't
   read; only the main `retroarch.cfg` is.
-- Azahar homebrew that keeps its save inside its own `sdmc/3ds` folder (for
-  example a port's `3ds/MK64/eeprom.bin`) isn't covered by default. Set
+- Other Azahar homebrew that keeps its save inside its own `sdmc/3ds` folder
+  isn't covered by default (only the Mario Kart 64 port's is). Set
   `AZAHAR_FULL_SDMC=1`, or add an `EMU_` line for that folder with an
   `EXCLUDE_` line for its large files.
 - Dolphin's custom memory card or NAND locations set in its own settings
@@ -101,12 +101,15 @@ hold saves:
 | `sdmc/CTGP-7/savefs` | CTGP-7's own saves | Yes |
 | `sdmc/CTGP-7savebak` | CTGP-7's copy of its saves | Yes |
 | the rest of `sdmc/CTGP-7` | CTGP-7's tracks, karts and other files | No |
-| every other folder or file in `sdmc` (`3ds`, `luma`, `cias`, mod repos such as `sm64ds`, `Screenshots`) | Homebrew, mods, LayeredFS files | No |
+| `sdmc/3ds/MK64/eeprom.bin` | The Mario Kart 64 port's save | Yes |
+| the rest of `sdmc/3ds` (including the port's ROM and assets, `mk64.z64` and `mk64.o2r`) | Homebrew | No |
+| every other folder or file in `sdmc` (`luma`, `cias`, mod repos such as `sm64ds`, `Screenshots`) | Mods, LayeredFS files | No |
 | `nand/data/<id0>/sysdata`, `nand/data/<id0>/extdata` | System saves, shared extra data (Play Coins) | Yes |
 | `nand/<id0>/title/<high>/<low>/content` | Installed system titles | No (`EXCLUDE_` lines) |
 
 Sources: Azahar's archive_source_sd_savedata.cpp, archive_extsavedata.cpp,
-archive_systemsavedata.cpp and am.cpp; CTGP-7's folders as found on a Thor.
+archive_systemsavedata.cpp and am.cpp; the CTGP-7 and Mario Kart 64 port files
+as found on a Thor.
 `report` lists each left-out path as `saves exclude <path>`.
 
 Set `AZAHAR_FULL_SDMC=1` to back up all of `sdmc` (installed games stay out).
@@ -115,4 +118,4 @@ A snapshot that holds all of `sdmc` (made with that setting, or by SaveScript
 and homebrew files it holds, which the pre-restore snapshot doesn't cover.
 
 On the Thor this cut an Azahar snapshot from 3682 files (956 MB, 835 MB
-compressed) to 440 files (41 MB before compression).
+compressed) to 441 files (41 MB before compression).

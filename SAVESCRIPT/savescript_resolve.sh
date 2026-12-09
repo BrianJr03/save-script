@@ -158,25 +158,29 @@ sbr_azahar_userdir() {
   sbr_saf_path "$_sbr_u"
 }
 
+# Prints "-$1/<name>" for each entry of folder $1 that isn't one of $2...
+sbr_skip_except() {
+  _sbr_sk=$1; shift
+  ls -A "${SB_ROOT:-}$_sbr_sk" 2>/dev/null | while IFS= read -r _sbr_e; do
+    for _sbr_k; do [ "$_sbr_e" = "$_sbr_k" ] && continue 2; done
+    printf '%s\n' "-$_sbr_sk/$_sbr_e"
+  done
+}
+
 # sdmc holds the 3DS SD card. Saves live in "Nintendo 3DS" (title/<high>/<low>/data
-# and extdata; source: Azahar archive_source_sd_savedata.cpp, archive_extsavedata.cpp)
-# and, for the CTGP-7 mod, in CTGP-7/savefs and the copy it keeps in CTGP-7savebak
-# (seen on the user's Thor). Everything else there is homebrew, mods or LayeredFS
-# files (3ds, luma, cias, mod repos) and is printed as "-<path>" to leave it out,
-# unless AZAHAR_FULL_SDMC=1. nand keeps system saves and shared extdata
+# and extdata; source: Azahar archive_source_sd_savedata.cpp, archive_extsavedata.cpp),
+# for the CTGP-7 mod in CTGP-7/savefs and the copy it keeps in CTGP-7savebak, and for
+# the Mario Kart 64 port in 3ds/MK64/eeprom.bin (all seen on the user's Thor; the
+# port's ROM and assets next to it stay out). Everything else there is homebrew, mods
+# or LayeredFS files (3ds, luma, cias, mod repos) and is printed as "-<path>" to leave
+# it out, unless AZAHAR_FULL_SDMC=1. nand keeps system saves and shared extdata
 # (nand/data/<id0>/sysdata and extdata, archive_systemsavedata.cpp).
 sbr_azahar_sdmc_skip() {
   [ "${AZAHAR_FULL_SDMC:-0}" = 1 ] && return 0
-  ls -A "${SB_ROOT:-}$1" 2>/dev/null | while IFS= read -r _sbr_e; do
-    case $_sbr_e in
-      'Nintendo 3DS'|CTGP-7savebak) ;;
-      CTGP-7)
-        ls -A "${SB_ROOT:-}$1/CTGP-7" 2>/dev/null | while IFS= read -r _sbr_c; do
-          [ "$_sbr_c" = savefs ] || printf '%s\n' "-$1/CTGP-7/$_sbr_c"
-        done ;;
-      *) printf '%s\n' "-$1/$_sbr_e" ;;
-    esac
-  done
+  sbr_skip_except "$1" 'Nintendo 3DS' CTGP-7 CTGP-7savebak 3ds
+  sbr_skip_except "$1/CTGP-7" savefs
+  sbr_skip_except "$1/3ds" MK64
+  sbr_skip_except "$1/3ds/MK64" eeprom.bin
 }
 
 sb_res_azahar_saves() {
