@@ -6,3 +6,7 @@ SAVESCRIPT/savescript.conf
 SAVESCRIPT/savescript_status.txt
 SAVESCRIPT/savescript_list.txt
 SAVESCRIPT/savescript_report.txt
+
+# Local Claude Code files
+CLAUDE.md
+.claude/
