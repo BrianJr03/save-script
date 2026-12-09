@@ -93,7 +93,7 @@ restore_roots() {
   resolve_emu "$1" || return 1
   : > "$W/roots.all"
   while IFS="$TAB" read -r kind st p; do
-    [ "$st" = error ] && continue
+    case $st in error|exclude) continue ;; esac
     [ "$kind" = states ] && [ "$2" != 1 ] && continue
     printf '%s\n' "${p#/}" >> "$W/roots.all"
   done < "$W/resolved"

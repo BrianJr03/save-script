@@ -3,7 +3,8 @@
 #
 # A spec of @<name> in an EMU_ line calls `sb_res_<name> <package>`, which
 # prints zero or more absolute DEVICE paths, one per line (no SB_ROOT prefix),
-# and always returns 0. No output means the location isn't configured.
+# and always returns 0. No output means the location isn't configured. A line
+# "-<path>" names a file or folder inside those paths to leave out.
 # Files are read as "$SB_ROOT/<path>". Internal storage is read through
 # /data/media/0, SD cards through /storage/<uuid>. Paths can contain spaces.
 # Helpers are prefixed sbr_ and their variables _sbr_ to stay out of the
@@ -157,11 +158,34 @@ sbr_azahar_userdir() {
   sbr_saf_path "$_sbr_u"
 }
 
+# sdmc holds the 3DS SD card. Saves live in "Nintendo 3DS" (title/<high>/<low>/data
+# and extdata; source: Azahar archive_source_sd_savedata.cpp, archive_extsavedata.cpp)
+# and, for the CTGP-7 mod, in CTGP-7/savefs and the copy it keeps in CTGP-7savebak
+# (seen on the user's Thor). Everything else there is homebrew, mods or LayeredFS
+# files (3ds, luma, cias, mod repos) and is printed as "-<path>" to leave it out,
+# unless AZAHAR_FULL_SDMC=1. nand keeps system saves and shared extdata
+# (nand/data/<id0>/sysdata and extdata, archive_systemsavedata.cpp).
+sbr_azahar_sdmc_skip() {
+  [ "${AZAHAR_FULL_SDMC:-0}" = 1 ] && return 0
+  ls -A "${SB_ROOT:-}$1" 2>/dev/null | while IFS= read -r _sbr_e; do
+    case $_sbr_e in
+      'Nintendo 3DS'|CTGP-7savebak) ;;
+      CTGP-7)
+        ls -A "${SB_ROOT:-}$1/CTGP-7" 2>/dev/null | while IFS= read -r _sbr_c; do
+          [ "$_sbr_c" = savefs ] || printf '%s\n' "-$1/CTGP-7/$_sbr_c"
+        done ;;
+      *) printf '%s\n' "-$1/$_sbr_e" ;;
+    esac
+  done
+}
+
 sb_res_azahar_saves() {
   _sbr_ud=$(sbr_azahar_userdir "$1")
   [ -n "$_sbr_ud" ] || return 0
   echo "$_sbr_ud/sdmc"
   echo "$_sbr_ud/nand"
+  sbr_azahar_sdmc_skip "$_sbr_ud/sdmc"
+  return 0
 }
 
 sb_res_azahar_states() {

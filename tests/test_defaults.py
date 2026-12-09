@@ -73,3 +73,59 @@ def test_lime3ds_turned_on_shares_azaharplus_snapshot(device):
     device.run("now")
     assert len(device.snaps("azaharplus")) == 1 and device.snaps("lime3ds") == []
     assert device.log_lines()[-1].endswith(" skip lime3ds same folder as azaharplus")
+
+
+SDMC = f"{USER}/sdmc"
+EXTDATA = f"{SDMC}/Nintendo 3DS/{ID0}/{'1' * 32}/extdata/00000000/00000a00/user"
+SYSDATA = f"{USER}/nand/data/{ID0}/sysdata/00010017/00000000/config"
+
+
+def thor_tree(device):
+    """Saves, installed games, CTGP-7 and other mods, homebrew and LayeredFS files."""
+    azaharplus_prefs(device)
+    device.put(f"{TITLE}/content/00000000.app", "big game")
+    device.put(EXTDATA, "ext")
+    device.put(f"{SDMC}/CTGP-7/savefs/mod/races.sav", "ctgp save")
+    device.put(f"{SDMC}/CTGP-7/gamefs/Course/big.szs", "mod data")
+    device.put(f"{SDMC}/CTGP-7savebak/mod/races.sav", "older ctgp save")
+    device.put(f"{SDMC}/3ds/MK64/mk64.z64", "rom")
+    device.put(f"{SDMC}/sm64ds/repo/build/x.bin", "repo")
+    device.put(f"{SDMC}/luma/titles/00040000000ABC00/romfs/x", "layeredfs")
+    device.put(f"{SDMC}/boot.3dsx", "homebrew")
+    device.put(SYSDATA, "system save")
+    device.put(f"{NAND_TITLE}/content/00000000.app", "system app")
+
+
+SAVES_ONLY = sorted(p[1:] for p in (
+    f"{TITLE}/data/00000001/main", EXTDATA, f"{SDMC}/CTGP-7/savefs/mod/races.sav",
+    f"{SDMC}/CTGP-7savebak/mod/races.sav", SYSDATA))
+
+
+def test_azahar_backs_up_saves_only(device):
+    os.remove(os.path.join(device.here, "savescript.conf"))  # the example is used
+    thor_tree(device)
+    assert device.run("now", "azaharplus").returncode == 0, device.log()
+    snap = device.snaps("azaharplus")[0]
+    assert device.archive_names("azaharplus", snap) == SAVES_ONLY
+    assert [row[-1] for row in device.meta("azaharplus", snap)[1]] == SAVES_ONLY
+    device.put(f"{SDMC}/sm64ds/repo/build/x.bin", "repo changed")
+    device.put(f"{SDMC}/3ds/new.3dsx", "new homebrew")
+    device.run("now", "azaharplus")
+    assert device.log_lines()[-1].endswith("skip azaharplus unchanged")
+    device.run("report")
+    assert f"  saves exclude {SDMC}/3ds\n" in device.report()
+
+
+def test_azahar_full_sdmc_opt_in_and_restore(device):
+    device.conf(example_text(device) + "\nSETTLE=0\nAZAHAR_FULL_SDMC=1\n")
+    thor_tree(device)
+    assert device.run("now", "azaharplus").returncode == 0, device.log()
+    full = device.snaps("azaharplus")[0]
+    names = device.archive_names("azaharplus", full)
+    assert f"{SDMC}/3ds/MK64/mk64.z64"[1:] in names and f"{SDMC}/CTGP-7/gamefs/Course/big.szs"[1:] in names
+    assert not [n for n in names if "/content/" in n], names
+    # Back to the default: a whole-sdmc snapshot (also what 0.1.2 made) still restores.
+    device.conf(example_text(device) + "\nSETTLE=0\n")
+    device.put(f"{SDMC}/CTGP-7/savefs/mod/races.sav", "newer")
+    assert device.run("restore", "azaharplus", full).returncode == 0, device.log()
+    assert open(device.dev(f"{SDMC}/CTGP-7/savefs/mod/races.sav")).read() == "ctgp save"
