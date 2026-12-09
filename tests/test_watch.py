@@ -134,6 +134,63 @@ def test_close_waits_for_a_busy_lock(saves):
     assert saves.wait_log(r"reason=close$"), saves.log()
 
 
+# ---- what counts as open: one pidof answer per check, the watcher run for that many ----
+
+def checks(device, steps, extra=""):
+    """Runs the installed watcher in the foreground for exactly len(steps) checks. Each step
+    is the emulator's oom_score_adj at that check, or None for no process. Returns the open,
+    closed and backup log lines, without their times."""
+    conf(device, extra=extra)
+    assert device.run("autostart", "on").returncode == 0, device.log()  # installs the copy
+    device.adj_steps(PKG, PID, steps)
+    device.extra_env.update(SB_WATCH_MAX=str(len(steps)), SB_WATCH_POLL="0")
+    r = subprocess.run([SHELL, device.dev(f"{RUN}/savescript_watch.sh")], env=device.env(),
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert len([c for c in device.shim_calls() if c.startswith("pidof-> ")]) == len(steps)
+    events = [line.split(" ", 2)[2] for line in device.log_lines()]
+    return [e for e in events if re.fullmatch(r"(open|closed) fake|backup fake .*", e)]
+
+
+def closes(events):
+    return [e for e in events if e.startswith("backup fake ") and e.endswith(" reason=close")]
+
+
+@pytest.mark.parametrize("steps", [
+    [0, 700, None, None],          # the file picker woke it: caller's adj for one check
+    [0, None, 0, None, 0, 700],    # woken again and again, never twice in a row
+    [700, 500, 900, None],         # started at a cached or service adj
+    [150, 150, 150, 150, None],    # visible or perceptible, never in the foreground
+])
+def test_background_wakeup_is_not_an_open(saves, steps):
+    assert checks(saves, steps) == []
+    assert saves.snaps("fake") == []
+
+
+def test_foreground_session_is_backed_up_on_close(saves):
+    events = checks(saves, [0, 0, 0, None])
+    assert events[:2] == ["open fake", "closed fake"] and len(closes(events)) == 1, events
+
+
+@pytest.mark.parametrize("steps,events", [([0], []), ([0, 0], ["open fake"])])
+def test_open_counts_from_the_second_foreground_check(saves, steps, events):
+    assert checks(saves, steps) == events
+
+
+def test_second_screen_counts_and_stays_open_below_close_adj(saves):
+    events = checks(saves, [100, 100, 150, 199, 199, 200])
+    assert events[:2] == ["open fake", "closed fake"] and len(closes(events)) == 1, events
+
+
+@pytest.mark.parametrize("extra,steps", [
+    ("OPEN_CHECKS=1\n", [0, None]),
+    ("OPEN_ADJ=150\n", [150, 150, None]),
+])
+def test_open_settings(saves, extra, steps):
+    events = checks(saves, steps, extra=extra)
+    assert events[:2] == ["open fake", "closed fake"] and len(closes(events)) == 1, events
+
+
 def test_config_reread_only_when_changed(saves):
     conf(saves, extra="ENABLED=nothing\n")
     open_app(saves)

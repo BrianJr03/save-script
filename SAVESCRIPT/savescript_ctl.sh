@@ -167,6 +167,8 @@ load_conf() {
   SETTLE=$(conf_int SETTLE 5)
   ENABLED=$(conf_get ENABLED)
   CLOSE_ADJ=$(conf_int CLOSE_ADJ 200)
+  OPEN_ADJ=$(conf_int OPEN_ADJ 100)
+  OPEN_CHECKS=$(conf_int OPEN_CHECKS 2)
   AUTOSTART=$(conf_get AUTOSTART)
   AZAHAR_FULL_SDMC=$(conf_int AZAHAR_FULL_SDMC 0)  # read by savescript_resolve.sh
 }

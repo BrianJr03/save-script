@@ -100,8 +100,12 @@ and never stops one halfway; if it is still running after that, `start` changes 
 the status file says to try again.
 
 Every 5 seconds the watcher checks each enabled emulator. It counts an emulator as open
-while Android keeps its process in the foreground or visible (an `oom_score_adj` below
-`CLOSE_ADJ`, default 200), and as closed once it is no longer either or the process is gone. After
+once Android has kept its process in the foreground or visible on the second screen (an
+`oom_score_adj` of `OPEN_ADJ` or less, default 100) on `OPEN_CHECKS` checks in a row
+(default 2). An emulator woken in the background for a moment, for example when the system
+file picker lists its folders, doesn't count. An open emulator stays open while its
+`oom_score_adj` is below `CLOSE_ADJ` (default 200), and counts as closed once it isn't or
+the process is gone. After
 a close it waits `SETTLE` seconds and takes a snapshot (`reason=close`). While an emulator
 stays open, it takes one every `INTERVAL` minutes (`reason=interval`). Unchanged saves are
 skipped as usual. It leaves an emulator alone while a restore of it runs, and it re-reads

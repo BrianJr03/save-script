@@ -3,9 +3,12 @@
 # it to /data/local/tmp/savescript and starts it; with autostart on, /data/boot_start.sh
 # starts it at boot. ThorSM finds it by "savescript_watch" in its command line.
 #
-# Every few seconds it checks each enabled emulator: open while its process has an
-# oom_score_adj below CLOSE_ADJ (in the foreground or visible), closed when the adj is
-# CLOSE_ADJ or more or the process is gone. SETTLE seconds after a close it runs
+# Every few seconds it checks each enabled emulator. It counts as open once its process
+# has had an oom_score_adj of OPEN_ADJ or less (in the foreground, or visible on the
+# second screen) on OPEN_CHECKS checks in a row, and stays open while the adj is below
+# CLOSE_ADJ; it is closed when the adj is CLOSE_ADJ or more or the process is gone. A
+# process that only wakes up in the background (Android gives a content provider or a
+# broadcast its caller's adj for a moment) never counts. SETTLE seconds after a close it runs
 # "savescript_ctl.sh now <emu> close"; while an emulator stays open it runs
 # "now <emu> interval" every INTERVAL minutes. An emulator being restored is left alone.
 #
@@ -80,14 +83,17 @@ wait_for() {
 boot_done() { [ "$(getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; }
 storage_up() { reload_conf; storage_ready; }
 
-# True when package $1 has a process with oom_score_adj below CLOSE_ADJ.
-app_open() {
+# Package $1's processes -> 2 a process at OPEN_ADJ or less (foreground), 1 one below
+# CLOSE_ADJ, 0 none (closed).
+app_state() {
+  ast=0
   for p in $(pidof "$1" 2>/dev/null); do
     adj=$(cat "$R$PROC/$p/oom_score_adj" 2>/dev/null)
     case $adj in ''|-|*[!0-9-]*) continue ;; esac
-    [ "$adj" -lt "$CLOSE_ADJ" ] && return 0
+    [ "$adj" -le "$OPEN_ADJ" ] && return 2
+    [ "$adj" -lt "$CLOSE_ADJ" ] && ast=1
   done
-  return 1
+  return $ast
 }
 
 # True while a live restore of emu $1 holds its marker.
@@ -109,25 +115,37 @@ snap() {
 
 # State per emu in $WS: <emu>.open holds the time of the last open snapshot (or of the
 # open), <emu>.closed the time it closed while its close snapshot is pending.
+# State per emu in $WS: <emu>.fg counts the checks in a row it was in the foreground
+# before it counts as open. A close snapshot still pending stays pending until then.
 check_emu() {
   e=$1; s=$WS/$e
   emu_spec "$e" || return 0
-  if restoring "$e"; then rm -f "$s.open" "$s.closed"; return 0; fi
+  if restoring "$e"; then rm -f "$s.open" "$s.closed" "$s.fg"; return 0; fi
   now_s=$(date +%s)
-  if app_open "$PKG"; then
-    rm -f "$s.closed"
-    if [ ! -f "$s.open" ]; then echo "$now_s" > "$s.open"; log "open $e"; return 0; fi
+  app_state "$PKG"; ast=$?
+  if [ -f "$s.open" ] && [ $ast != 0 ]; then
     [ "$INTERVAL" -gt 0 ] || return 0
     last=$(cat "$s.open" 2>/dev/null); case $last in ''|*[!0-9]*) last=$now_s ;; esac
     [ $((now_s - last)) -ge $((INTERVAL * UNIT)) ] || return 0
     snap "$e" interval && echo "$now_s" > "$s.open"
-  else
-    if [ -f "$s.open" ]; then rm -f "$s.open"; echo "$now_s" > "$s.closed"; log "closed $e"; fi
-    [ -f "$s.closed" ] || return 0
-    t=$(cat "$s.closed" 2>/dev/null); case $t in ''|*[!0-9]*) t=0 ;; esac
-    [ $((now_s - t)) -ge "$SETTLE" ] || return 0
-    snap "$e" close && rm -f "$s.closed"
+    return 0
   fi
+  if [ ! -f "$s.open" ] && [ $ast = 2 ]; then
+    fg=0; [ -f "$s.fg" ] && read -r fg < "$s.fg"
+    case $fg in ''|*[!0-9]*) fg=0 ;; esac
+    fg=$((fg + 1))
+    if [ $fg -ge "$OPEN_CHECKS" ]; then
+      rm -f "$s.fg" "$s.closed"; echo "$now_s" > "$s.open"; log "open $e"; return 0
+    fi
+    echo $fg > "$s.fg"
+  elif [ -f "$s.fg" ]; then
+    rm -f "$s.fg"
+  fi
+  if [ -f "$s.open" ]; then rm -f "$s.open"; echo "$now_s" > "$s.closed"; log "closed $e"; fi
+  [ -f "$s.closed" ] || return 0
+  t=$(cat "$s.closed" 2>/dev/null); case $t in ''|*[!0-9]*) t=0 ;; esac
+  [ $((now_s - t)) -ge "$SETTLE" ] || return 0
+  snap "$e" close && rm -f "$s.closed"
 }
 
 check_all() {
