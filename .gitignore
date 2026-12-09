@@ -1,0 +1,8 @@
+__pycache__/
+.pytest_cache/
+*.pyc
+SaveScript.zip
+SAVESCRIPT/savescript.conf
+SAVESCRIPT/savescript_status.txt
+SAVESCRIPT/savescript_list.txt
+SAVESCRIPT/savescript_report.txt

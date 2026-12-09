@@ -1,0 +1,45 @@
+# SaveScript settings. Copy this file to savescript.conf in the same folder and change it
+# there. Without savescript.conf, the values in this file are used. SaveScript only reads
+# this file; it never rewrites it.
+#
+# One KEY=value per line. Lines starting with # are comments. The last line for a key wins.
+
+# Where snapshots go: one folder per emulator. An SD card works too, for example
+# DEST=/storage/3A0D-5000/SaveBackups
+DEST=/sdcard/SaveBackups
+
+# 1 = also back up save state folders. They are large and only load in the emulator
+# version that made them, so this is off by default.
+STATES=0
+
+# How many of the latest snapshots to keep per emulator.
+KEEP=10
+
+# Also keep one snapshot per day for this many days.
+KEEP_DAILY=7
+
+# While an emulator stays open, take a snapshot every this many minutes (0 = off).
+INTERVAL=30
+
+# Seconds to wait after an emulator closes before taking a snapshot, and before
+# trying again when files were still changing.
+SETTLE=5
+
+# The emulators to back up, by id, separated by commas. Empty = every EMU_ line below.
+ENABLED=
+
+# One line per emulator:
+#   EMU_<id>="<package>|<saves>|<states>"
+# <saves> and <states> are each one of:
+#   -              nothing
+#   /an/absolute/path
+#   @name          found on the device by savescript_resolve.sh
+# An id uses letters, digits, dots, dashes and underscores. You can add your own lines.
+#
+# Optional, per emulator: files to leave out of its snapshots.
+#   EXCLUDE_<id>="<glob>,<glob>"
+# Each glob is relative to each of that emulator's save (and state) folders. A match on a
+# folder leaves out everything in it. '*' matches any text, '/' included. Example:
+#   EXCLUDE_myemu="cache,*.tmp"
+
+# --- emulators (see docs/emulators.md) ---

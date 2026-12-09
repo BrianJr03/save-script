@@ -1,0 +1,38 @@
+import os
+import re
+
+from harness import PACKAGE
+
+LAUNCHERS = {
+    "savescript_run.sh": "start",
+    "savescript_stop.sh": "stop",
+    "savescript_now.sh": "now",
+    "savescript_report.sh": "report",
+    "savescript_autostart_on.sh": "autostart on",
+    "savescript_autostart_off.sh": "autostart off",
+    "savescript_uninstall.sh": "uninstall",
+}
+FIND = '"$(find /sdcard/Download/ /sdcard/ -maxdepth 3 -name savescript_ctl.sh 2>/dev/null | head -n 1)"'
+
+
+def test_launchers_are_one_comment_and_one_sh_line():
+    for name, args in LAUNCHERS.items():
+        text = open(os.path.join(PACKAGE, name), newline="").read()
+        assert "\r" not in text, name
+        lines = text.splitlines()
+        assert len(lines) == 2, name
+        assert lines[0].startswith("# SAVESCRIPT: "), name
+        assert lines[1] == f"sh {FIND} {args} > /dev/null 2>&1 &", name
+
+
+def test_conf_example_has_emulator_marker_and_general_keys():
+    text = open(os.path.join(PACKAGE, "savescript.conf.example")).read()
+    assert "# --- emulators (see docs/emulators.md) ---" in text
+    for key in ("DEST", "STATES", "KEEP", "KEEP_DAILY", "INTERVAL", "SETTLE", "ENABLED"):
+        assert re.search(rf"^{key}=", text, re.M), key
+
+
+def test_ctl_has_version_and_no_crlf():
+    text = open(os.path.join(PACKAGE, "savescript_ctl.sh"), newline="").read()
+    assert re.search(r"^VERSION=\d+\.\d+\.\d+$", text, re.M)
+    assert "\r" not in text
