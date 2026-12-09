@@ -12,6 +12,10 @@
 # "savescript_ctl.sh now <emu> close"; while an emulator stays open it runs
 # "now <emu> interval" every INTERVAL minutes. An emulator being restored is left alone.
 #
+# It only ever runs and sources the copies in /data/local/tmp/savescript ("start" puts
+# them there); the folder "start" ran from is read for the config and gets the status
+# file, but no code from it runs here.
+#
 # Test knobs (unset on the device): SB_ROOT, SB_WATCH_POLL (seconds between checks),
 # SB_WATCH_MAX (stop after this many checks), SB_BOOT_WAIT (seconds), SB_INTERVAL_UNIT
 # (seconds in an INTERVAL minute), SB_FAKE_PROC=1 (write our command line under SB_ROOT).
@@ -27,6 +31,7 @@ SAVESCRIPT_LIB=1
 . "$RUND/savescript_ctl.sh" || exit 1
 . "$RUND/savescript_service.sh" || exit 1
 unset SAVESCRIPT_LIB
+set_code "$RUND"
 WS=$RUND/watch.state
 OWNS_LOCK=0
 CONF_KEY=
@@ -105,11 +110,12 @@ restoring() {
   [ -d "$R$PROC/$rp" ]
 }
 
-# Runs "now <emu> <reason>". Fails (try again later) when storage is not mounted or
-# another snapshot or restore holds the lock.
+# Runs "now <emu> <reason>" with our own copy of savescript_ctl.sh, for the config and
+# status in HERE. Fails (try again later) when storage is not mounted or another
+# snapshot or restore holds the lock.
 snap() {
   storage_ready || return 1
-  SAVESCRIPT_WATCHER=$$ "$SH" "$HERE/savescript_ctl.sh" now "$1" "$2" < /dev/null > /dev/null 2>&1
+  SAVESCRIPT_WATCHER=$$ SAVESCRIPT_HERE=$HERE "$SH" "$RUND/savescript_ctl.sh" now "$1" "$2" < /dev/null > /dev/null 2>&1
   [ $? != 3 ]
 }
 

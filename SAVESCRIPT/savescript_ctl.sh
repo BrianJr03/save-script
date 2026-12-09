@@ -17,6 +17,10 @@
 #
 # Every command rewrites savescript_status.txt in this folder.
 #
+# Code: the libraries next to this file are the only code it sources. The watcher runs
+# its own copies in /data/local/tmp/savescript and names the folder for the config and
+# status files in SAVESCRIPT_HERE, so it never runs code from shared storage.
+#
 # Paths: saves are read through /data/media/0 (internal storage) or /storage/<uuid> (SD
 # card). Snapshots, status, list and report are written through /sdcard paths, so the
 # media scanner and ThorSM see them. The config is read, never written.
@@ -34,7 +38,8 @@ LOG=$R$RUN/savescript_log.txt
 LOCKD=$R$RUN/snap.lock
 WLOCK=$R$RUN/watch.lock
 WPIDF=$R$RUN/watch.pid
-# The folder with the launchers, config and status file. The watcher sets it again.
+# The folder for the config, status, list, report and games files; never a code source.
+# The watcher sets it again.
 set_here() {
   HERE=$1
   STATUS=$HERE/savescript_status.txt
@@ -42,11 +47,16 @@ set_here() {
   REPORT=$HERE/savescript_report.txt
   CONF=$HERE/savescript.conf
   CONF_EXAMPLE=$HERE/savescript.conf.example
-  RESOLVER=$HERE/savescript_resolve.sh
-  RESTORE_LIB=$HERE/savescript_restore.sh
-  SERVICE_LIB=$HERE/savescript_service.sh
 }
-case $0 in */*) set_here "${0%/*}" ;; *) set_here . ;; esac
+# The folder the libraries are sourced from: this file's own.
+set_code() {
+  CODE=$1
+  RESOLVER=$CODE/savescript_resolve.sh
+  RESTORE_LIB=$CODE/savescript_restore.sh
+  SERVICE_LIB=$CODE/savescript_service.sh
+}
+case $0 in */*) set_code "${0%/*}" ;; *) set_code . ;; esac
+set_here "${SAVESCRIPT_HERE:-$CODE}"
 # The watcher's file and its boot line. ThorSM matches both by "savescript_watch".
 WATCH=$RUN/savescript_watch.sh
 BOOT_LINE="sh $WATCH >/dev/null 2>&1 & # savescript"
@@ -709,20 +719,20 @@ have_restore_lib() {
 need_service_lib() {
   if [ -r "$SERVICE_LIB" ] && . "$SERVICE_LIB"; then return 0; fi
   log "error $1 needs savescript_service.sh"
-  say "$1 failed: savescript_service.sh is missing from $HERE"
+  say "$1 failed: savescript_service.sh is missing from $CODE"
   return 1
 }
 
-# Sources $1 from this folder for command $2.
+# Sources $1 from this file's folder for command $2.
 need_lib() {
-  [ -r "$HERE/$1" ] && . "$HERE/$1" && return 0
-  log "error $2 needs $1"; say "$2 failed: $1 is missing from $HERE"; return 1
+  [ -r "$CODE/$1" ] && . "$CODE/$1" && return 0
+  log "error $2 needs $1"; say "$2 failed: $1 is missing from $CODE"; return 1
 }
 
 need_restore_lib() {
   have_restore_lib && return 0
   log "error $1 needs savescript_restore.sh"
-  say "$1 failed: savescript_restore.sh is missing from $HERE"
+  say "$1 failed: savescript_restore.sh is missing from $CODE"
   return 1
 }
 
