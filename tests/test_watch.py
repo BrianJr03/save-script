@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from harness import RUN, SHELL
+from harness import REAL_TAR, RUN, SHELL
 
 PKG = "com.example.fake"
 PID = "5001"
@@ -223,8 +223,6 @@ def test_boot_line_runs_the_installed_copy(saves):
 def test_single_instance(saves):
     conf(saves)
     pid = start(saves)
-    assert start(saves) == pid
-    assert saves.wait_log(rf"start: already running \(pid {pid}\)")
     r = subprocess.run([SHELL, saves.dev(f"{RUN}/savescript_watch.sh")], env=saves.env(),
                        capture_output=True, text=True, timeout=30)
     assert r.returncode == 0
@@ -449,3 +447,105 @@ def test_uninstall_refuses_during_a_snapshot(saves):
     r = saves.run("uninstall")
     assert r.returncode == 3 and "in progress" in saves.status()["state"]
     assert os.path.isdir(saves.dev(RUN))
+
+
+# ---- start replaces a running watcher ----
+
+def test_start_from_another_folder_replaces_the_watcher(saves):
+    conf(saves)
+    old = start(saves)
+    watching(saves)
+    other = saves.other_folder()
+    with open(os.path.join(other, "savescript.conf"), "w") as f:
+        f.write(f'SETTLE=0\nINTERVAL=0\nENABLED=fake2\nEMU_fake2="{PKG}|/sdcard/Fake/saves|-"\n')
+    r = saves.run("start", folder=other)
+    assert r.returncode == 0, r.stdout + r.stderr + saves.log()
+    new = saves.watch_pid()
+    assert new and new != old and not alive(old)
+    assert saves.wait_log(rf"start: replacing watcher pid {old}")
+    assert saves.wait_log(rf"watch config {re.escape(other)}/savescript.conf")
+    assert saves.wait_log(r"watch: watching fake2")
+    assert saves.read(saves.dev(f"{RUN}/home")).strip() == other
+    st = saves.status_in(other)
+    assert st["state"] == f"running (pid {new})"
+    assert saves.status()["state"] == "stopped"
+    # The new watcher snapshots by the other folder's config.
+    open_app(saves)
+    assert saves.wait_log(r" open fake2$")
+    saves.gone(PKG)
+    assert saves.wait_log(r"backup fake2 .*reason=close$"), saves.log()
+
+
+def test_start_from_the_same_folder_restarts(saves):
+    conf(saves)
+    old = start(saves)
+    watching(saves)
+    new = start(saves)
+    assert new != old and not alive(old)
+    assert saves.wait_log(rf"start: replacing watcher pid {old}")
+    assert saves.wait_log(rf"watch: started \(pid {new}\)")
+    assert len(saves.wait_log(r"watch: watching fake", count=2)) == 2
+    assert saves.status()["state"] == f"running (pid {new})"
+    assert not saves.wait_log(r"stale lock", timeout=0)
+    assert sorted(n for n in os.listdir(saves.dev(RUN)) if n.startswith("watch.work.")) == [f"watch.work.{new}"]
+    # Still exactly one watcher, and it still works.
+    open_app(saves)
+    assert saves.wait_log(r" open fake$")
+    saves.gone(PKG)
+    assert saves.wait_log(r"reason=close$"), saves.log()
+
+
+def test_start_waits_for_a_snapshot_in_progress(saves):
+    conf(saves)
+    started = os.path.join(saves.tmp, "tar_started")
+    saves.shim("tar", f'''case "$*" in *{RUN}/probe.*) exec "{REAL_TAR}" "$@" ;; esac
+: > "{started}"; sleep 2
+exec "{REAL_TAR}" "$@"
+''')
+    open_app(saves)
+    old = start(saves)
+    assert saves.wait_log(r" open fake$")
+    saves.gone(PKG)
+    end = time.time() + 15
+    while not os.path.exists(started) and time.time() < end:
+        time.sleep(0.05)
+    assert os.path.exists(started), saves.log()
+    r = saves.run("start")
+    assert r.returncode == 0, r.stdout + r.stderr + saves.log()
+    new = saves.watch_pid()
+    assert new != old and not alive(old)
+    lines = saves.log_lines()
+    wait = next(i for i, x in enumerate(lines) if "start: waiting for a snapshot or restore to finish" in x)
+    done = next(i for i, x in enumerate(lines) if x.endswith("reason=close"))
+    replace = next(i for i, x in enumerate(lines) if f"start: replacing watcher pid {old}" in x)
+    assert wait < done < replace, lines
+    snap = saves.snaps("fake")[0]
+    assert saves.archive_names("fake", snap) == ["data/media/0/Fake/saves/game one.srm",
+                                                 "data/media/0/Fake/saves/sub/game2.srm"]
+    assert not [n for n in os.listdir(saves.dev("/data/media/0/SaveBackups/fake")) if ".partial" in n]
+    assert saves.status()["state"] == f"running (pid {new})"
+
+
+def test_start_refuses_during_a_restore(saves):
+    conf(saves)
+    old = start(saves)
+    watching(saves)
+    lock = saves.dev(RUN + "/snap.lock")
+    os.makedirs(lock)
+    with open(lock + "/pid", "w") as f:
+        f.write("4242\n")
+    os.makedirs(saves.dev("/proc/4242"))
+    saves.put(f"{RUN}/restoring.fake", "4242\n")
+    saves.extra_env["SB_LOCK_WAIT"] = "1"
+    r = saves.run("start")
+    assert r.returncode == 3
+    assert saves.status()["state"] == "start: a snapshot or restore is in progress, try again"
+    assert saves.wait_log(rf"start: a snapshot or restore is still in progress, watcher pid {old} left running")
+    assert saves.watch_pid() == old and alive(old)
+    assert open(lock + "/pid").read() == "4242\n"
+    assert os.path.exists(saves.dev(f"{RUN}/restoring.fake"))
+    # Once the restore is over, start replaces it.
+    os.remove(saves.dev(f"{RUN}/restoring.fake"))
+    os.rmdir(saves.dev("/proc/4242"))
+    new = start(saves)
+    assert new != old and not alive(old)

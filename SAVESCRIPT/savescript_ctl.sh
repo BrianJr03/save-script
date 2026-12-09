@@ -9,7 +9,7 @@
 #   report             write savescript_report.txt: config, tools, paths, last log lines
 #   restore <emu> <id> put a snapshot back (savescript_restore.sh)
 #   prune [emu|all]    apply KEEP, KEEP_DAILY and the pre-restore rule (savescript_restore.sh)
-#   start              start the background watcher (savescript_watch.sh)
+#   start              start the background watcher (savescript_watch.sh), replacing a running one
 #   stop               stop it
 #   autostart on|off   add or remove its line in /data/boot_start.sh
 #   uninstall          stop, autostart off, remove /data/local/tmp/savescript (backups stay)
@@ -23,7 +23,7 @@
 # SB_ROOT (empty on the device) is put in front of every absolute path, so the tests can
 # run this file against a fake device tree.
 
-VERSION=0.1.0
+VERSION=0.1.1
 
 R=${SB_ROOT:-}
 RUN=/data/local/tmp/savescript
@@ -57,6 +57,7 @@ SNAP_SUFFIX=
 SNAP_STATES=
 RESTORE_LOADED=0
 STOP_WAIT=${SB_STOP_WAIT:-10}
+LOCK_WAIT=${SB_LOCK_WAIT:-30}
 PRE_KEEP_DAYS=30
 
 # ---- log and status ----
@@ -627,6 +628,8 @@ cleanup() {
   [ -n "$MARKER" ] && rm -f "$MARKER"
   rm -rf "$R$RUN/stage.$$"
   unlock_snap
+  [ "${SB_FAKE_PROC:-0}" = 1 ] && rm -rf "$R$PROC/$$"
+  return 0
 }
 
 main() {
@@ -637,6 +640,8 @@ main() {
   : > "$W/excl"
   trap cleanup EXIT
   trap 'exit 1' INT TERM HUP
+  # Tests only: a /proc/<pid> entry under SB_ROOT, so lock owners look alive.
+  [ "${SB_FAKE_PROC:-0}" = 1 ] && mkdir -p "$R$PROC/$$"
   load_conf
   case $1 in
     list) cmd_list "$2" ;;

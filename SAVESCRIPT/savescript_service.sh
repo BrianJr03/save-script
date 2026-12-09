@@ -149,17 +149,60 @@ heal_boot() {
   boot_edit on && log "autostart line was missing from $BOOTF, added again"
 }
 
+# Takes the snapshot lock, waiting up to LOCK_WAIT seconds for a running snapshot or
+# restore to finish.
+wait_lock_snap() {
+  lock_snap && return 0
+  log "$1: waiting for a snapshot or restore to finish"
+  n=0
+  while [ $n -lt $((LOCK_WAIT * 2)) ]; do
+    sleep 0.5
+    lock_snap && return 0
+    n=$((n + 1))
+  done
+  return 1
+}
+
+# Ends the running watcher: TERM, then KILL after STOP_WAIT seconds. Clears its lock.
+stop_watcher() {
+  pid=$(cat "$WLOCK/pid" 2>/dev/null)
+  if watcher_alive "$pid"; then
+    kill -TERM "$pid" 2>/dev/null
+    n=0
+    while watcher_alive "$pid"; do
+      n=$((n + 1))
+      if [ $n -gt $((STOP_WAIT * 5)) ]; then
+        kill -KILL "$pid" 2>/dev/null; log "stop: watcher pid $pid killed"; break
+      fi
+      sleep 0.2
+    done
+    log "stop: watcher pid $pid ended"
+    rm -rf "$R$RUN/watch.work.$pid"
+  else
+    log "stop: not running"
+  fi
+  rm -rf "$WLOCK" "$WPIDF" "$R$RUN/watch.state"
+}
+
 # ---- commands ----
+# A running watcher (any version, from any folder) is stopped first and replaced by this
+# folder's. That waits for a snapshot or restore in progress, and gives up with 3 rather
+# than stop the watcher during one.
 cmd_start() {
-  pid=$(watch_pid)
-  if [ -n "$pid" ]; then
-    heal_boot
-    log "start: already running (pid $pid)"
-    say "running (pid $pid)"
-    return 0
+  old=$(watch_pid)
+  if [ -n "$old" ]; then
+    if ! wait_lock_snap start; then
+      heal_boot
+      log "start: a snapshot or restore is still in progress, watcher pid $old left running"
+      say "start: a snapshot or restore is in progress, try again"
+      return 3
+    fi
+    log "start: replacing watcher pid $old"
+    stop_watcher
   fi
   WHY=
-  if ! install_run; then log "error start: $WHY"; say "start failed: $WHY"; return 1; fi
+  if ! install_run; then unlock_snap; log "error start: $WHY"; say "start failed: $WHY"; return 1; fi
+  unlock_snap
   heal_boot
   if command -v setsid > /dev/null 2>&1; then
     setsid "$SH" "$R$WATCH" < /dev/null > /dev/null 2>&1 &
@@ -177,22 +220,7 @@ cmd_start() {
 }
 
 cmd_stop() {
-  pid=$(cat "$WLOCK/pid" 2>/dev/null)
-  if watcher_alive "$pid"; then
-    kill -TERM "$pid" 2>/dev/null
-    n=0
-    while watcher_alive "$pid"; do
-      n=$((n + 1))
-      if [ $n -gt $((STOP_WAIT * 5)) ]; then
-        kill -KILL "$pid" 2>/dev/null; log "stop: watcher pid $pid killed"; break
-      fi
-      sleep 0.2
-    done
-    log "stop: watcher pid $pid ended"
-  else
-    log "stop: not running"
-  fi
-  rm -rf "$WLOCK" "$WPIDF" "$R$RUN/watch.state"
+  stop_watcher
   say "stopped"
 }
 

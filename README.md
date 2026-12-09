@@ -92,7 +92,11 @@ watcher to leave that emulator alone. To undo a restore, restore the pre-restore
 
 `start` copies the scripts and your config to `/data/local/tmp/savescript` and starts
 `savescript_watch.sh` from there in the background. `savescript_status.txt` then says
-`running (pid N)`. Only one watcher runs at a time; `start` while it runs does nothing.
+`running (pid N)`. Only one watcher runs at a time. If one is already running (from this
+folder or another copy of SaveScript), `start` stops it first and starts this folder's
+watcher instead. It waits up to 30 seconds for a snapshot or restore in progress to finish
+and never stops one halfway; if it is still running after that, `start` changes nothing and
+the status file says to try again.
 
 Every 5 seconds the watcher checks each enabled emulator. It counts an emulator as open
 while Android keeps its process in the foreground or visible (an `oom_score_adj` below
