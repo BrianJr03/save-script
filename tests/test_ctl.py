@@ -127,6 +127,7 @@ def test_missing_path_is_logged_not_fatal(device):
     device.conf("""SETTLE=0
 EMU_gone="com.example.gone|/sdcard/Nope/saves|-"
 EMU_fake="com.example.fake|/sdcard/Fake/saves|-"
+GAMES_fake=_shared
 """)
     device.put("/data/media/0/Fake/saves/a.srm", "a")
     r = device.run("now", "all")
@@ -140,6 +141,7 @@ EMU_fake="com.example.fake|/sdcard/Fake/saves|-"
 GONE_CONF = """SETTLE=0
 EMU_gone="com.example.gone|/sdcard/Nope/saves|-"
 EMU_fake="com.example.fake|/sdcard/Fake/saves|-"
+GAMES_fake=_shared
 """
 
 
@@ -157,7 +159,7 @@ def test_missing_because_not_installed(device):
 
 
 def test_not_installed_but_folder_there_is_backed_up(device):
-    device.conf('SETTLE=0\nEMU_old="com.example.old|/sdcard/Old/saves|-"\n')
+    device.conf('SETTLE=0\nEMU_old="com.example.old|/sdcard/Old/saves|-"\nGAMES_old=_shared\n')
     device.uninstalled("com.example.old")
     device.put("/data/media/0/Old/saves/a.srm", "a")
     device.run("now")
@@ -187,6 +189,9 @@ ENABLED={enabled}
 EMU_plus="com.example.plus|/sdcard/Shared/saves|-"
 EMU_lime="com.example.lime|/storage/emulated/0/Shared/saves|-"
 EMU_fake="com.example.fake|/sdcard/Fake/saves|-"
+GAMES_plus=_shared
+GAMES_lime=_shared
+GAMES_fake=_shared
 """
 
 
@@ -267,7 +272,7 @@ def test_list_format(saves):
     saves.run("now")
     saves.put("/data/media/0/Other/s.sav", "o")
     saves.conf(open(os.path.join(saves.here, "savescript.conf")).read()
-               .replace("ENABLED=fake", "ENABLED=") + 'EMU_other="com.example.other|/data/media/0/Other|-"\n')
+               .replace("ENABLED=fake", "ENABLED=") + 'EMU_other="com.example.other|/data/media/0/Other|-"\nGAMES_other=_shared\n')
     saves.run("now")
     assert "1 backed up, 1 unchanged" in saves.status()["state"]
     # junk that list must ignore
@@ -335,6 +340,7 @@ DEST="/sdcard/My Backups"
 SETTLE=abc
 ENABLED=fake, other
 EMU_fake='com.example.fake|/sdcard/Fake/saves|-'\r
+GAMES_fake=_shared
 #EMU_other="com.example.other|/sdcard/Other|-"
 """
     device.conf(text)
@@ -359,7 +365,7 @@ def test_example_used_without_conf(device):
 
 def test_resolver_hook(device):
     os.remove(os.path.join(device.here, "savescript_resolve.sh"))
-    device.conf('SETTLE=0\nEMU_fake="com.example.fake|@fake|-"\n')
+    device.conf('SETTLE=0\nEMU_fake="com.example.fake|@fake|-"\nGAMES_fake=_shared\n')
     # A stand-in resolver for this test only (the real one ships separately).
     with open(os.path.join(device.here, "savescript_resolve.sh"), "w") as f:
         f.write('sb_res_fake() {\n  [ "$1" = com.example.fake ] || return\n'
@@ -379,7 +385,7 @@ def test_resolver_absent_is_logged(device):
 
 
 def test_sd_card_paths_read_directly(device):
-    device.conf('SETTLE=0\nEMU_sd="com.example.sd|/storage/3A0D-5000/Emu/saves|-"\n')
+    device.conf('SETTLE=0\nEMU_sd="com.example.sd|/storage/3A0D-5000/Emu/saves|-"\nGAMES_sd=_shared\n')
     device.put("/storage/3A0D-5000/Emu/saves/x.sav", "x")
     device.run("now")
     snap = device.snaps("sd")[0]
@@ -409,6 +415,7 @@ def test_work_files_cleaned_up(saves):
 EXCLUDE_CONF = """SETTLE=0
 ENABLED=fake
 EMU_fake="com.example.fake|/sdcard/Fake/saves|-"
+GAMES_fake=_shared
 EXCLUDE_fake="cache, */title/*/content ,*.tmp"
 """
 

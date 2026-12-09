@@ -62,6 +62,21 @@ ENABLED=retroarch,ppsspp,ppssppduo,ppsspp_free,dolphin,duckstation,aethersx2,aza
 # Each glob is relative to each of that emulator's save (and state) folders. A match on a
 # folder leaves out everything in it. '*' matches any text, '/' included. Example:
 #   EXCLUDE_myemu="cache,*.tmp"
+#
+# Per emulator: the games to back up. Nothing is backed up for an emulator until you
+# choose its games (ThorSM does it for you).
+#   GAMES_<id>="<key>|<key>"
+# Each key is a game's key from savescript_games.txt (the "games" command), as exact text:
+# a title id or game code, a file name for RetroArch and melonDS, a memory card's file
+# name (Mcd001.ps2), or _shared for the data no one game owns (system saves, shared
+# folders). With STATES=1 a chosen game's states come along. A game that shows up later
+# and isn't chosen is logged once as "new <emu> <key>". Example:
+#   GAMES_dolphin="SMNE|GM4E01|_shared"
+#
+# Upgrading from 0.1.2 or older: with no GAMES_ lines, nothing is backed up anymore
+# (the log says "skip <emu> no games chosen"). Choose games in ThorSM, or add
+# GAMES_<id>="_shared" to an emulator without a games scanner to back up all of it as
+# before. Your old snapshots stay and are pruned as usual.
 
 # --- emulators (see docs/emulators.md) ---
 # One line per emulator: EMU_<id>="<package>|<saves>|<states>"

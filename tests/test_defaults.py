@@ -9,10 +9,19 @@ USER = "/storage/3A0D-5000/Ayn Thor/Azahar"
 ID0 = "0" * 32
 TITLE = f"{USER}/sdmc/Nintendo 3DS/{ID0}/{'1' * 32}/title/00040000/00055d00"
 NAND_TITLE = f"{USER}/nand/{ID0}/title/00040010/00020000"
+# Every Azahar unit these trees have: the title, the title its extdata id names, CTGP-7,
+# the Mario Kart 64 port and the shared data.
+ALL_AZAHAR = "0004000000055d00|00040000000a0000|CTGP-7|MK64|_shared"
+
+
+def example_conf(device, extra=""):
+    """The shipped example, with every Azahar Plus game chosen."""
+    text = open(os.path.join(device.here, "savescript.conf.example")).read()
+    device.conf(text + f'\nGAMES_azaharplus="{ALL_AZAHAR}"\n' + extra)
 
 
 def test_azahar_skips_installed_title_content(device):
-    os.remove(os.path.join(device.here, "savescript.conf"))  # the example is used
+    example_conf(device)
     device.put(f"/data/data/{AZAHAR_PKG}/shared_prefs/{AZAHAR_PKG}_preferences.xml",
                f'<map>\n    <string name="CITRA_DIRECTORY">{AZAHAR_URI}</string>\n</map>\n')
     device.put(f"{TITLE}/content/00000000.app", "big game")
@@ -52,7 +61,7 @@ def test_example_enables_azaharplus_not_lime3ds(device):
 
 
 def test_azahar_not_installed_is_logged(device):
-    os.remove(os.path.join(device.here, "savescript.conf"))  # the example is used
+    example_conf(device)
     azaharplus_prefs(device)
     device.uninstalled("org.azahar_emu.azahar")
     device.run("now")
@@ -65,7 +74,8 @@ def test_azahar_not_installed_is_logged(device):
 def test_lime3ds_turned_on_shares_azaharplus_snapshot(device):
     # The example with the Lime3DS lines uncommented and both ids enabled.
     text = example_text(device).replace("#EMU_lime3ds=", "EMU_lime3ds=").replace("#EXCLUDE_lime3ds=", "EXCLUDE_lime3ds=")
-    device.conf(re.sub(r"^ENABLED=.*$", "ENABLED=azaharplus,lime3ds", text, flags=re.M) + "SETTLE=0\n")
+    device.conf(re.sub(r"^ENABLED=.*$", "ENABLED=azaharplus,lime3ds", text, flags=re.M) + "SETTLE=0\n"
+                f'GAMES_azaharplus="{ALL_AZAHAR}"\nGAMES_lime3ds="{ALL_AZAHAR}"\n')
     azaharplus_prefs(device)
     lime = "io.github.lime3ds.android"
     device.put(f"/data/data/{lime}/shared_prefs/{lime}_preferences.xml",
@@ -105,7 +115,7 @@ SAVES_ONLY = sorted(p[1:] for p in (
 
 
 def test_azahar_backs_up_saves_only(device):
-    os.remove(os.path.join(device.here, "savescript.conf"))  # the example is used
+    example_conf(device)
     thor_tree(device)
     assert device.run("now", "azaharplus").returncode == 0, device.log()
     snap = device.snaps("azaharplus")[0]
@@ -124,7 +134,7 @@ def test_azahar_backs_up_saves_only(device):
 
 
 def test_azahar_full_sdmc_opt_in_and_restore(device):
-    device.conf(example_text(device) + "\nSETTLE=0\nAZAHAR_FULL_SDMC=1\n")
+    example_conf(device, "SETTLE=0\nAZAHAR_FULL_SDMC=1\n")
     thor_tree(device)
     assert device.run("now", "azaharplus").returncode == 0, device.log()
     full = device.snaps("azaharplus")[0]
@@ -132,7 +142,7 @@ def test_azahar_full_sdmc_opt_in_and_restore(device):
     assert f"{SDMC}/3ds/MK64/mk64.z64"[1:] in names and f"{SDMC}/CTGP-7/gamefs/Course/big.szs"[1:] in names
     assert not [n for n in names if "/content/" in n], names
     # Back to the default: a whole-sdmc snapshot (also what 0.1.2 made) still restores.
-    device.conf(example_text(device) + "\nSETTLE=0\n")
+    example_conf(device, "SETTLE=0\n")
     device.put(f"{SDMC}/CTGP-7/savefs/mod/races.sav", "newer")
     assert device.run("restore", "azaharplus", full).returncode == 0, device.log()
     assert open(device.dev(f"{SDMC}/CTGP-7/savefs/mod/races.sav")).read() == "ctgp save"

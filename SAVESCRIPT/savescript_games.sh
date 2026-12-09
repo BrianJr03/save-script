@@ -266,3 +266,70 @@ cmd_games() {
   fi
   say "games written to $GAMESF (units: $(grep -c "^GAME$TAB" "$W/games"))"
 }
+
+# ---- per-game backup (GAMES_<emu>) ----
+#
+# GAMES_<emu>="<key>|<key>": the units a backup takes, keys as exact text as in
+# savescript_games.txt (_shared for shared data, the file name for a memory card).
+# Unset or empty means nothing is backed up for that emulator. snap_emu_body calls
+# games_pick after it resolved the folders; a pre-restore snapshot skips it and takes
+# everything.
+
+# $1 emu. Unset GAMES: logs "skip <emu> no games chosen", sets RESULT=skip and fails;
+# the same, with "no chosen game found", when none of the chosen units is there.
+# Otherwise $W/srcs becomes the chosen units' paths (their states too when states_on
+# is 1) and $W/excl gets the other units inside them and the scanners' "-<path>" cuts,
+# so each file goes with the unit it belongs to. Sets GAMES_META (the chosen keys found,
+# "|" between them) and has_states, and logs "new <emu> <key>" once for each unit that
+# isn't chosen: the keys reported or ever chosen are kept in .games_seen in the
+# emulator's backup folder.
+games_pick() {
+  gsel=$(conf_get "GAMES_$1")
+  if [ -z "$gsel" ]; then log "skip $1 no games chosen"; RESULT=skip; return 1; fi
+  games_units "$1" || return 1
+  printf '%s\n' "$gsel" | tr '|' '\n' > "$W/gsel"
+  gseen=$R$DEST/$1/.games_seen
+  cat "$gseen" > "$W/gseen" 2>/dev/null || : > "$W/gseen"
+  : > "$W/gsrc"; : > "$W/gex"; : > "$W/gfound"; : > "$W/gnew"; : > "$W/gst"
+  # A unit not chosen is left out only when it sits inside a chosen one (and has no
+  # chosen one inside it). Patterns get \ before [ ] * ? and \, as they are globs.
+  awk -F '\t' -v st="$states_on" -v src="$W/gsrc" -v ex="$W/gex" -v found="$W/gfound" \
+      -v newk="$W/gnew" -v sst="$W/gst" '
+    function esc(s) { gsub(/[][\\*?]/, "\\\\&", s); return s }
+    FILENAME == ARGV[1] { if ($0 != "") { sel[$0] = 1; ord[++ns] = $0 }; next }
+    FILENAME == ARGV[2] { seen[$0] = 1; next }
+    {
+      if (index($0, "\t") == 0) { if (substr($0, 1, 2) == "-/") cut[++nc] = substr($0, 2); next }
+      if (NF != 3 || substr($3, 1, 1) != "/") next
+      p = $3; sub(/\/+$/, "", p)
+      if (($1 in sel) && ($2 != "state" || st == 1)) {
+        s[++n1] = p; have[$1] = 1
+        if ($2 == "state") print $1 > sst
+      } else o[++n2] = p
+      if (!($1 in sel) && !($1 in seen) && !($1 in nd)) { nd[$1] = 1; print $1 > newk }
+    }
+    END {
+      for (i = 1; i <= n1; i++) print substr(s[i], 2) > src
+      for (i = 1; i <= n2; i++) {
+        under = 0; above = 0
+        for (j = 1; j <= n1; j++) {
+          if (index(o[i], s[j] "/") == 1) under = 1
+          if (o[i] == s[j] || index(s[j], o[i] "/") == 1) above = 1
+        }
+        if (under && !above) print esc(substr(o[i], 2)) > ex
+      }
+      for (i = 1; i <= nc; i++) print esc(substr(cut[i], 2)) > ex
+      for (i = 1; i <= ns; i++) if (ord[i] in have) print ord[i] > found
+    }' "$W/gsel" "$W/gseen" "$W/units"
+  while IFS= read -r k; do log "new $1 $k"; done < "$W/gnew"
+  cat "$W/gnew" "$W/gfound" | while IFS= read -r k; do
+    grep -qxF -- "$k" "$W/gseen" || { printf '%s\n' "$k" >> "$W/gseen"; printf '%s\n' "$k"; }
+  done > "$W/gadd"
+  [ -s "$W/gadd" ] && mkdir -p "$R$DEST/$1" 2>/dev/null && cat "$W/gadd" >> "$gseen" 2>/dev/null
+  if [ ! -s "$W/gsrc" ]; then log "skip $1 no chosen game found"; RESULT=skip; return 1; fi
+  LC_ALL=C sort -u "$W/gsrc" | awk '{ for (i = 1; i <= n; i++) if (index($0, k[i] "/") == 1) next; k[++n] = $0; print }' > "$W/srcs"
+  cat "$W/gex" >> "$W/excl"
+  [ -s "$W/gst" ] || has_states=0
+  GAMES_META=$(tr '\n' '|' < "$W/gfound"); GAMES_META=${GAMES_META%"|"}
+  return 0
+}
