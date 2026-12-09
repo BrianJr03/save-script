@@ -160,6 +160,46 @@ stage_snapshot() {
   check_tree "$SRC"
 }
 
+# The staged tree $SRC against the manifest in .meta file $1: the same plain files, each
+# with the same hash, or the same size where the manifest has no hash this device can
+# compute. -> 0 fine, 1 damaged (WHY names the first difference). SIZES_ONLY=1 when at
+# least one file could only be checked by its size.
+check_manifest() {
+  SIZES_ONLY=0
+  meta_manifest "$1" > "$W/mf"
+  ( cd "$SRC" && find . -type f ) 2>/dev/null | sed 's|^\./||' > "$W/sfiles"
+  ( cd "$SRC" && case $STAT_KIND in
+      c) find . -type f -exec stat -c "%s$TAB%n" {} + ;;
+      f) find . -type f -exec stat -f "%z$TAB%N" {} + ;;
+    esac ) 2>/dev/null | sed "s|$TAB\./|$TAB|" > "$W/ssize"
+  : > "$W/shash"
+  [ -n "$HASH" ] && ( cd "$SRC" && find . -type f -exec $HASH {} + ) > "$W/shash" 2>/dev/null
+  WHY=$(awk -v hl="$HASH_LEN" -v hs="$HASH_SKIP" -v so="$W/sizesonly" '
+    FILENAME == ARGV[1] { n = substr($0, hs + 1); sub(/^\.\//, "", n); h[n] = substr($0, 1, hl); next }
+    FILENAME == ARGV[2] { i = index($0, "\t"); sz[substr($0, i + 1)] = substr($0, 1, i - 1); next }
+    FILENAME == ARGV[3] { st[$0] = 1; next }
+    {
+      p = $0; for (i = 0; i < 6; i++) p = substr(p, index(p, "\t") + 1)
+      split($0, f, "\t")
+      if (p == "") next
+      m[p] = 1
+      if (!(p in st)) { print "missing " p; bad = 1; exit }
+      if (hl > 0 && length(f[3]) == hl && f[3] ~ /^[0-9a-f]+$/ && (p in h)) {
+        if (h[p] != f[3]) { print "changed " p; bad = 1; exit }
+        next
+      }
+      only = 1
+      if (f[1] ~ /^[0-9]+$/ && (p in sz) && sz[p] != f[1]) { print "changed " p; bad = 1; exit }
+    }
+    END {
+      if (bad) exit
+      if (only) print "" > so
+      for (p in st) if (!(p in m)) { print "extra " p; exit }
+    }' "$W/shash" "$W/ssize" "$W/sfiles" "$W/mf")
+  [ -f "$W/sizesonly" ] && SIZES_ONLY=1 && rm -f "$W/sizesonly"
+  [ -z "$WHY" ]
+}
+
 # The nearest folder above $1 that exists now (relative to the root).
 existing_parent() {
   q=$1
@@ -319,8 +359,8 @@ rfail() {
   return 1
 }
 
-# Order: check and unpack the snapshot privately, force-stop, wait, pre-restore
-# snapshot, check the targets, copy, fix owners and labels.
+# Order: check and unpack the snapshot privately, check it against its manifest,
+# force-stop, wait, pre-restore snapshot, check the targets, copy, fix owners and labels.
 restore_emu() {
   remu=$1; sid=$2
   rd=$R$DEST/$remu; meta=$rd/$sid.meta
@@ -343,6 +383,10 @@ restore_emu() {
     1) log "error $remu unsafe snapshot"; say "restore failed: unsafe snapshot, nothing changed ($WHY)"; return 1 ;;
     *) rfail "$WHY, nothing changed"; return 1 ;;
   esac
+  if ! check_manifest "$meta"; then
+    log "error $remu snapshot damaged"; say "restore failed: snapshot damaged, nothing changed ($WHY)"; return 1
+  fi
+  [ "$SIZES_ONLY" = 1 ] && log "warn $remu snapshot $sid has no hashes to check, checked sizes"
 
   stop_package "$rpkg" || { rfail "$rpkg did not stop, nothing changed"; return 1; }
 

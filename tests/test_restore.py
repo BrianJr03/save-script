@@ -246,7 +246,9 @@ def test_sd_card_skips_owner_fix(device):
     device.put("/storage/3A0D-5000/Emu/saves/x.sav", "changed")
     assert device.run("restore", "sd", snap).returncode == 0, device.log()
     assert read(device, "/storage/3A0D-5000/Emu/saves/x.sav") == "x"
-    assert not calls(device, "chown ") and not calls(device, "chcon ")
+    # The only chown is the run folder's own (made root's), never a restored file's.
+    assert [c for c in device.shim_calls() if c.startswith("chown ")] == [f"chown 0:0 {device.dev(RUN)}"]
+    assert not calls(device, "chcon ")
     assert re.search(r"owner sd fixed=0 skipped=1 label=none$", device.log(), re.M)
 
 
@@ -304,6 +306,103 @@ def test_tarless_folder_restore(saves):
     assert read(saves, f"{SAVES}/sub/game2.srm") == "save-2"
     pre = RESTORE_RE.match(saves.log_lines()[-1]).group(2)
     assert saves.meta("fake", pre)[0]["format"] == "dir"
+
+
+# ---- the snapshot against its manifest (#48) ----
+
+def rewrite_archive(device, snap, change):
+    """Rebuilds snapshot snap's tar.gz; change(name, data) returns new data, or None to drop
+    the member. Extra members come from change("+", None) as a {name: data} dict."""
+    path = device.dev(f"{DEST}/fake/{snap}.tar.gz")
+    members = []
+    with tarfile.open(path) as t:
+        for m in t.getmembers():
+            data = t.extractfile(m).read() if m.isfile() else None
+            if m.isfile():
+                data = change(m.name, data)
+                if data is None:
+                    continue
+            members.append((m, data))
+    extra = change("+", None) or {}
+    with tarfile.open(path, "w:gz") as t:
+        for m, data in members:
+            if data is None:
+                t.addfile(m)
+            else:
+                m.size = len(data)
+                t.addfile(m, io.BytesIO(data))
+        for name, data in extra.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            t.addfile(info, io.BytesIO(data))
+
+
+ONE = f"{SAVES[1:]}/game one.srm"
+
+
+def damaged(device, why):
+    """The restore was refused before the emulator was stopped, and nothing changed."""
+    assert device.log_lines()[-1].endswith(" error fake snapshot damaged"), device.log_lines()[-1]
+    state = device.status()["state"]
+    assert state.startswith("restore failed: snapshot damaged, nothing changed") and why in state, state
+    assert not calls(device, "am "), "the emulator must not be stopped"
+    assert not [s for s in device.snaps("fake") if s.endswith("-prerestore")]
+    assert read(device, f"{SAVES}/game one.srm") == "edited"
+    assert sorted(os.listdir(device.dev(RUN))) == ["savescript_log.txt"]
+
+
+@pytest.mark.parametrize("case,why", [
+    ("changed", "changed data/media/0/Fake/saves/game one.srm"),  # same size, other content
+    ("missing", "missing data/media/0/Fake/saves/game one.srm"),
+    ("extra", "extra data/media/0/Fake/saves/planted.srm"),
+])
+def test_damaged_snapshot_changes_nothing(saves, case, why):
+    saves.run("now")
+    snap = first_snap(saves)
+    saves.put(f"{SAVES}/game one.srm", "edited")
+    rewrite_archive(saves, snap, {
+        "changed": lambda n, d: (b"save-9" if n == ONE else d) if n != "+" else None,
+        "missing": lambda n, d: (None if n == ONE else d) if n != "+" else None,
+        "extra": lambda n, d: d if n != "+" else {f"{SAVES[1:]}/planted.srm": b"x"},
+    }[case])
+    saves.running("com.example.fake")
+    assert saves.run("restore", "fake", snap).returncode == 1
+    damaged(saves, why)
+
+
+def test_damaged_folder_snapshot_changes_nothing(saves):
+    saves.no_tar()
+    saves.run("now")
+    snap = first_snap(saves)
+    saves.put(f"{SAVES}/game one.srm", "edited")
+    with open(saves.dev(f"{DEST}/fake/{snap}/{ONE}"), "w") as f:
+        f.write("save-9")
+    assert saves.run("restore", "fake", snap).returncode == 1
+    damaged(saves, "changed data/media/0/Fake/saves/game one.srm")
+
+
+def test_snapshot_without_hashes_is_checked_by_size(saves):
+    saves.no_hash()
+    saves.run("now")
+    snap = first_snap(saves)
+    assert [row[2] for row in saves.meta("fake", snap)[1]] == ["-", "-"]
+    saves.put(f"{SAVES}/game one.srm", "edited")
+    # Same size, other content: sizes can't tell, so it restores and says why it couldn't.
+    rewrite_archive(saves, snap, lambda n, d: (b"save-9" if n == ONE else d) if n != "+" else None)
+    assert saves.run("restore", "fake", snap).returncode == 0, saves.log()
+    assert [x for x in saves.log_lines() if x.endswith(f" warn fake snapshot {snap} has no hashes to check, checked sizes")]
+    assert read(saves, f"{SAVES}/game one.srm") == "save-9"
+    # Another size is caught.
+    saves.put(f"{SAVES}/game one.srm", "edited")
+    rewrite_archive(saves, snap, lambda n, d: (b"longer save" if n == ONE else d) if n != "+" else None)
+    assert saves.run("restore", "fake", snap).returncode == 1
+    assert saves.log_lines()[-1].endswith(" error fake snapshot damaged")
+
+
+def test_intact_snapshot_logs_no_size_warning(saves):
+    saves.run("now")
+    assert saves.run("restore", "fake", first_snap(saves)).returncode == 0, saves.log()
+    assert not [x for x in saves.log_lines() if " warn fake " in x]
 
 
 # ---- between checking the targets and copying (#49) ----

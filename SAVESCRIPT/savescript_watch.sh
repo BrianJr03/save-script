@@ -12,6 +12,10 @@
 # "savescript_ctl.sh now <emu> close"; while an emulator stays open it runs
 # "now <emu> interval" every INTERVAL minutes. An emulator being restored is left alone.
 #
+# It only ever runs and sources the copies in /data/local/tmp/savescript ("start" puts
+# them there); the folder "start" ran from is read for the config and gets the status
+# file, but no code from it runs here.
+#
 # Test knobs (unset on the device): SB_ROOT, SB_WATCH_POLL (seconds between checks),
 # SB_WATCH_MAX (stop after this many checks), SB_BOOT_WAIT (seconds), SB_INTERVAL_UNIT
 # (seconds in an INTERVAL minute), SB_FAKE_PROC=1 (write our command line under SB_ROOT).
@@ -23,10 +27,31 @@ MAX_CHECKS=${SB_WATCH_MAX:-0}
 BOOT_WAIT=${SB_BOOT_WAIT:-300}
 UNIT=${SB_INTERVAL_UNIT:-60}
 
+# The run folder holds this file and the code it runs as root: it must be root's
+# (SB_RUN_UID in the tests), mode 700 and not a link (savescript_ctl.sh's secure_run). A
+# wrong owner or mode is fixed; if it can't be, nothing else from the folder runs.
+run_ok() {
+  [ -L "$RUND" ] && return 1
+  set -- $(stat -c '%u %a' "$RUND" 2>/dev/null || stat -f '%u %Lp' "$RUND" 2>/dev/null)
+  RUN_WAS="owner ${1:-?}, mode ${2:-?}"
+  [ "$1" = "${SB_RUN_UID:-0}" ] && [ "${2#"${2%???}"}" = 700 ]
+}
+RUN_FIXED=
+if ! run_ok; then
+  RUN_FIXED=$RUN_WAS
+  [ -L "$RUND" ] || { chown 0:0 "$RUND"; chmod 700 "$RUND"; } 2>/dev/null
+  if ! run_ok; then
+    [ -L "$RUND" ] || echo "$(date '+%m-%d %H:%M:%S') error watch: $RUN has $RUN_WAS, which cannot be fixed; not starting" >> "$RUND/savescript_log.txt"
+    exit 1
+  fi
+fi
+
 SAVESCRIPT_LIB=1
 . "$RUND/savescript_ctl.sh" || exit 1
 . "$RUND/savescript_service.sh" || exit 1
 unset SAVESCRIPT_LIB
+set_code "$RUND"
+[ -n "$RUN_FIXED" ] && log "watch: fixed $RUN (was $RUN_FIXED)"
 WS=$RUND/watch.state
 OWNS_LOCK=0
 CONF_KEY=
@@ -105,11 +130,12 @@ restoring() {
   [ -d "$R$PROC/$rp" ]
 }
 
-# Runs "now <emu> <reason>". Fails (try again later) when storage is not mounted or
-# another snapshot or restore holds the lock.
+# Runs "now <emu> <reason>" with our own copy of savescript_ctl.sh, for the config and
+# status in HERE. Fails (try again later) when storage is not mounted or another
+# snapshot or restore holds the lock.
 snap() {
   storage_ready || return 1
-  SAVESCRIPT_WATCHER=$$ "$SH" "$HERE/savescript_ctl.sh" now "$1" "$2" < /dev/null > /dev/null 2>&1
+  SAVESCRIPT_WATCHER=$$ SAVESCRIPT_HERE=$HERE "$SH" "$RUND/savescript_ctl.sh" now "$1" "$2" < /dev/null > /dev/null 2>&1
   [ $? != 3 ]
 }
 
