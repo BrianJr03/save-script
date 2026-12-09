@@ -37,8 +37,17 @@ SHIM_BODY = {
     # pm path lists every package as installed unless $SB_ROOT/../uninstalled/<name> exists.
     "pm": 'if [ "$1" = path ] && [ ! -e "$SB_ROOT/../uninstalled/$2" ]; then echo "package:/data/app/$2/base.apk"; fi\n',
     # pidof prints the pids in $SB_ROOT/../pids/<name> and logs what it answered.
-    "pidof": 'p="$SB_ROOT/../pids/$1"; out=$(cat "$p" 2>/dev/null)\n'
-             'if [ -e "$p.linger" ]; then rm -f "$p.linger"; [ -e "$SB_ROOT/../stubborn" ] || rm -f "$p"; fi\n'
+    # With a <name>.seq file it answers from that instead, one line per call: "<pid> <adj>"
+    # (it also writes that oom_score_adj) or "none"; past the last line, no process.
+    "pidof": 'p="$SB_ROOT/../pids/$1"\n'
+             'if [ -e "$p.seq" ]; then\n'
+             '  line=$(head -n 1 "$p.seq"); tail -n +2 "$p.seq" > "$p.seq.tmp"; mv -f "$p.seq.tmp" "$p.seq"; out=\n'
+             '  case $line in *" "*) out=${line%% *}; mkdir -p "$SB_ROOT/proc/$out"\n'
+             '    echo "${line#* }" > "$SB_ROOT/proc/$out/oom_score_adj" ;; esac\n'
+             'else\n'
+             '  out=$(cat "$p" 2>/dev/null)\n'
+             '  if [ -e "$p.linger" ]; then rm -f "$p.linger"; [ -e "$SB_ROOT/../stubborn" ] || rm -f "$p"; fi\n'
+             'fi\n'
              'echo "pidof-> ${out:-none}" >> "$SB_SHIMLOG"\n[ -n "$out" ] && echo "$out"\n',
 }
 
@@ -157,6 +166,12 @@ exec "{REAL_TAR}" "$@"
         """pm no longer lists package."""
         os.makedirs(os.path.join(self.tmp, "uninstalled"), exist_ok=True)
         open(os.path.join(self.tmp, "uninstalled", package), "w").close()
+
+    def adj_steps(self, package, pid, steps):
+        """pidof answers once per call from steps: an oom_score_adj for pid, or None (gone)."""
+        os.makedirs(os.path.join(self.tmp, "pids"), exist_ok=True)
+        with open(os.path.join(self.tmp, "pids", package + ".seq"), "w") as f:
+            f.writelines("none\n" if a is None else f"{pid} {a}\n" for a in steps)
 
     def labels(self, labels):
         """SELinux labels by device path, answered by an 'ls -Zd' shim (other ls calls are real)."""

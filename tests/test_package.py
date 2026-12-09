@@ -28,7 +28,8 @@ def test_launchers_are_one_comment_and_one_sh_line():
 def test_conf_example_has_emulator_marker_and_general_keys():
     text = open(os.path.join(PACKAGE, "savescript.conf.example")).read()
     assert "# --- emulators (see docs/emulators.md) ---" in text
-    for key in ("DEST", "STATES", "KEEP", "KEEP_DAILY", "INTERVAL", "SETTLE", "CLOSE_ADJ", "AUTOSTART", "ENABLED"):
+    for key in ("DEST", "STATES", "KEEP", "KEEP_DAILY", "INTERVAL", "SETTLE", "OPEN_ADJ", "OPEN_CHECKS",
+                "CLOSE_ADJ", "AUTOSTART", "ENABLED"):
         assert re.search(rf"^{key}=", text, re.M), key
 
 

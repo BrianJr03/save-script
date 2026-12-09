@@ -27,7 +27,15 @@ INTERVAL=30
 # trying again when files were still changing.
 SETTLE=5
 
-# The watcher counts an emulator as closed when Android ranks its process at this
+# The watcher counts an emulator as open once Android has ranked its process at
+# OPEN_ADJ or lower (0 = in the foreground, 100 = visible on the second screen) on
+# OPEN_CHECKS checks in a row (one check every 5 seconds). A process that only wakes up
+# in the background, for example when the file picker lists the emulator's folders,
+# doesn't count.
+OPEN_ADJ=100
+OPEN_CHECKS=2
+
+# The watcher counts an open emulator as closed when Android ranks its process at this
 # oom_score_adj or higher (200 = no longer in the foreground or visible), or when the
 # process is gone.
 CLOSE_ADJ=200
