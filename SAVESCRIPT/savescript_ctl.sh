@@ -776,8 +776,33 @@ cleanup() {
   return 0
 }
 
+# ---- the run folder ----
+# /data/local/tmp/savescript holds the code the watcher runs as root and every run's work
+# files, so it must be root's (SB_RUN_UID in the tests), mode 700 and not a link. Makes it,
+# fixes a wrong owner or mode (logged), else fails with WHY and a log line.
+# savescript_watch.sh checks the same before it runs anything from the folder.
+RUN_UID=${SB_RUN_UID:-0}
+run_attrs() { stat -c '%u %a' "$R$RUN" 2>/dev/null || stat -f '%u %Lp' "$R$RUN" 2>/dev/null; }
+run_attrs_ok() { [ "$1" = "$RUN_UID" ] && [ "${2#"${2%???}"}" = 700 ]; }
+
+secure_run() {
+  if [ ! -e "$R$RUN" ] && [ ! -L "$R$RUN" ]; then
+    mkdir -p -m 700 "$R$RUN" 2>/dev/null && chown 0:0 "$R$RUN" 2>/dev/null
+  fi
+  if [ -L "$R$RUN" ]; then WHY="$RUN is a link"; return 1; fi
+  set -- $(run_attrs)
+  run_attrs_ok "$@" && return 0
+  was="owner ${1:-?}, mode ${2:-?}"
+  chown 0:0 "$R$RUN" 2>/dev/null; chmod 700 "$R$RUN" 2>/dev/null
+  set -- $(run_attrs)
+  if run_attrs_ok "$@"; then log "fixed $RUN (was $was)"; return 0; fi
+  WHY="$RUN has owner ${1:-?} and mode ${2:-?}, which cannot be fixed"
+  log "error $WHY"
+  return 1
+}
+
 main() {
-  mkdir -p "$R$RUN" 2>/dev/null
+  if ! secure_run; then say "${1:-savescript_ctl.sh} refused: $WHY"; echo "$WHY"; return 1; fi
   W=$R$RUN/work.$$
   rm -rf "$W"; mkdir -p "$W" || { echo "cannot write $R$RUN"; return 1; }
   TMPDIR=$W; export TMPDIR

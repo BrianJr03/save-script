@@ -135,7 +135,12 @@ were added after the snapshot, and games the snapshot doesn't have, are left alo
 1. The snapshot is unpacked into a private folder and checked. Every file must sit under
    one of the emulator's save folders (and state folders, if the snapshot has states).
    Absolute paths, `..`, links and special files are refused. If anything fails, the log
-   says `error <emu> unsafe snapshot` and nothing changes.
+   says `error <emu> unsafe snapshot` and nothing changes. Then the unpacked files are
+   checked against the file list in the `.meta`: the same files, each with the same hash.
+   A file missing, added or different logs `error <emu> snapshot damaged`, and nothing
+   changes. A snapshot made without `md5sum` or `sha1sum` has no hashes; its files are
+   checked by size, and the log says `warn <emu> snapshot <id> has no hashes to check,
+   checked sizes`.
 2. The emulator is force-stopped. If it is still running after 10 seconds, nothing changes.
 3. A pre-restore snapshot (id ending in `-prerestore`) is taken of the current files, even
    if nothing changed since the last one. It covers every game, chosen or not
@@ -159,7 +164,10 @@ watcher to leave that emulator alone. To undo a restore, restore the pre-restore
 `running (pid N)`. The watcher and the backups it starts only ever run those copies; the
 SAVESCRIPT folder is read for `savescript.conf` and gets the status file, but no code from
 it runs in the background. After updating SaveScript, run `start` again to install the new
-scripts (the log says `watch: code updated`). Only one watcher runs at a time. If one is already running (from this
+scripts (the log says `watch: code updated`). `/data/local/tmp/savescript` belongs to root
+with mode 700, so nothing else can change those copies. Every run and the watcher check
+that; a wrong owner or mode is fixed and logged. If it can't be fixed (or the folder is a
+link), nothing runs from it: a command says why in the status file, the watcher in the log. Only one watcher runs at a time. If one is already running (from this
 folder or another copy of SaveScript), `start` stops it first and starts this folder's
 watcher instead. It waits up to 30 seconds for a snapshot or restore in progress to finish
 and never stops one halfway; if it is still running after that, `start` changes nothing and

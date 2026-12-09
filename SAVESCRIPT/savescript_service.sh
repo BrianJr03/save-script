@@ -42,7 +42,7 @@ unlock_dir() {
 # run these copies, so running start again is how new code is installed; that logs
 # "watch: code updated" when a copy changed.
 install_run() {
-  mkdir -p "$R$RUN" 2>/dev/null || return 1
+  secure_run || return 1
   [ -r "$CODE/savescript_watch.sh" ] || { WHY="savescript_watch.sh is missing from $CODE"; return 1; }
   if [ "$(cd "$CODE" 2>/dev/null && pwd -P)" != "$(cd "$R$RUN" && pwd -P)" ]; then
     upd=0
