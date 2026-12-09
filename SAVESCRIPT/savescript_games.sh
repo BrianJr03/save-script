@@ -280,9 +280,12 @@ cmd_games() {
 # Otherwise $W/srcs becomes the chosen units' paths (their states too when states_on
 # is 1) and $W/excl gets the other units inside them and the scanners' "-<path>" cuts,
 # so each file goes with the unit it belongs to. Sets GAMES_META (the chosen keys found,
-# "|" between them) and has_states, and logs "new <emu> <key>" once for each unit that
-# isn't chosen: the keys reported or ever chosen are kept in .games_seen in the
-# emulator's backup folder.
+# "|" between them) and has_states. .games_seen in the emulator's backup folder keeps
+# the keys already seen, after a first line "<TAB>GAMES<TAB><the GAMES value>". The
+# first run after GAMES_<emu> appears or changes records every unit there without a log
+# line (the user just picked from them); after that, a unit that isn't chosen and isn't
+# in the file is logged once as "new <emu> <key>". Chosen keys go in too, so unticking
+# a game never makes it new.
 games_pick() {
   gsel=$(conf_get "GAMES_$1")
   if [ -z "$gsel" ]; then log "skip $1 no games chosen"; RESULT=skip; return 1; fi
@@ -290,6 +293,8 @@ games_pick() {
   printf '%s\n' "$gsel" | tr '|' '\n' > "$W/gsel"
   gseen=$R$DEST/$1/.games_seen
   cat "$gseen" > "$W/gseen" 2>/dev/null || : > "$W/gseen"
+  ghead="${TAB}GAMES$TAB$gsel"
+  if [ "$(head -n 1 "$W/gseen")" = "$ghead" ]; then gquiet=0; else gquiet=1; fi
   : > "$W/gsrc"; : > "$W/gex"; : > "$W/gfound"; : > "$W/gnew"; : > "$W/gst"
   # A unit not chosen is left out only when it sits inside a chosen one (and has no
   # chosen one inside it). Patterns get \ before [ ] * ? and \, as they are globs.
@@ -321,11 +326,12 @@ games_pick() {
       for (i = 1; i <= nc; i++) print esc(substr(cut[i], 2)) > ex
       for (i = 1; i <= ns; i++) if (ord[i] in have) print ord[i] > found
     }' "$W/gsel" "$W/gseen" "$W/units"
-  while IFS= read -r k; do log "new $1 $k"; done < "$W/gnew"
-  cat "$W/gnew" "$W/gfound" | while IFS= read -r k; do
-    grep -qxF -- "$k" "$W/gseen" || { printf '%s\n' "$k" >> "$W/gseen"; printf '%s\n' "$k"; }
-  done > "$W/gadd"
-  [ -s "$W/gadd" ] && mkdir -p "$R$DEST/$1" 2>/dev/null && cat "$W/gadd" >> "$gseen" 2>/dev/null
+  [ $gquiet = 1 ] || while IFS= read -r k; do log "new $1 $k"; done < "$W/gnew"
+  { printf '%s\n' "$ghead"; grep -v "^$TAB" "$W/gseen"; cat "$W/gnew" "$W/gfound"; } |
+    awk '!s[$0]++' > "$W/gseen.new"
+  if ! cmp -s "$W/gseen.new" "$gseen"; then
+    mkdir -p "$R$DEST/$1" 2>/dev/null && cat "$W/gseen.new" > "$gseen" 2>/dev/null
+  fi
   if [ ! -s "$W/gsrc" ]; then log "skip $1 no chosen game found"; RESULT=skip; return 1; fi
   LC_ALL=C sort -u "$W/gsrc" | awk '{ for (i = 1; i <= n; i++) if (index($0, k[i] "/") == 1) next; k[++n] = $0; print }' > "$W/srcs"
   cat "$W/gex" >> "$W/excl"

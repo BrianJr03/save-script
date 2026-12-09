@@ -47,6 +47,13 @@ def new_keys(device, emu="ra"):
     return [x.split(" ", 4)[4] for x in lines(device, rf" new {emu} ")]
 
 
+def seen(device, emu="ra"):
+    """.games_seen: the GAMES value it was seeded for, and the keys in it."""
+    rows = open(device.dev(f"{DEST}/{emu}/.games_seen")).read().splitlines()
+    assert rows[0].startswith("\tGAMES\t"), rows
+    return rows[0][len("\tGAMES\t"):], sorted(rows[1:])
+
+
 def test_unset_games_backs_up_nothing(device):
     ra(device)
     assert device.run("now").returncode == 0, device.log()
@@ -74,8 +81,9 @@ def test_only_the_chosen_games_are_backed_up(device, fmt):
                                                 f"{RA}/saves/{SUPER}.rtc"])
     fields, _ = device.meta("ra", snap)
     assert fields["games"] == f"{FUSION}|{SUPER}" and fields["states"] == "0"
-    assert sorted(new_keys(device)) == sorted([ZELDA, "_shared"])
-    assert open(device.dev(f"{DEST}/ra/.games_seen")).read().count(ZELDA) == 1
+    # The first run after choosing records the games not chosen without a log line.
+    assert new_keys(device) == []
+    assert seen(device) == (f"{FUSION}|{SUPER}", sorted([FUSION, SUPER, ZELDA, "_shared"]))
 
 
 @pytest.mark.parametrize("fmt", ["tgz", "dir"])
@@ -103,26 +111,31 @@ def test_games_not_chosen_never_count_as_a_change(device):
     assert re.search(r" backup ra snap=\S+ files=1 changed=1 ", device.log_lines()[-1]), device.log_lines()[-1]
 
 
-def test_new_games_are_reported_once(device):
+def test_only_a_game_that_shows_up_later_is_new(device):
     ra(device, games=FUSION)
     device.run("now")
-    device.run("now")
-    assert len(new_keys(device)) == 3  # Super Metroid, Zelda, _shared: the first run only
+    assert new_keys(device) == []
     device.put(f"{RA}/saves/mGBA/Golden Sun.srm", "new game")
     device.run("now")
+    assert new_keys(device) == ["mGBA/Golden Sun"]
     device.run("now")
-    assert new_keys(device)[3:] == ["mGBA/Golden Sun"]
-    seen = open(device.dev(f"{DEST}/ra/.games_seen")).read().splitlines()
-    assert sorted(seen) == sorted([FUSION, SUPER, ZELDA, "_shared", "mGBA/Golden Sun"])
+    assert new_keys(device) == ["mGBA/Golden Sun"]
+    assert seen(device) == (FUSION, sorted([FUSION, SUPER, ZELDA, "_shared", "mGBA/Golden Sun"]))
 
 
-def test_a_game_once_chosen_is_not_new_later(device):
+def test_a_changed_choice_records_the_games_quietly_again(device):
     ra(device, games=FUSION)
     device.run("now")
-    ra(device, games=SUPER)
+    device.put(f"{RA}/saves/mGBA/Golden Sun.srm", "new game")
+    # The user changed the choice in ThorSM, where Golden Sun was on the list.
+    ra(device, games=f"{FUSION}|{SUPER}")
     device.run("now")
-    # Fusion was chosen in the first run: unticking it later doesn't make it new.
-    assert new_keys(device) == [SUPER, ZELDA, "_shared"]
+    assert new_keys(device) == []
+    assert seen(device)[0] == f"{FUSION}|{SUPER}"
+    device.put(f"{RA}/saves/mGBA/Mother 3.srm", "another")
+    device.run("now")
+    device.run("now")
+    assert new_keys(device) == ["mGBA/Mother 3"]
 
 
 def test_states_come_with_a_chosen_game(device):
@@ -170,7 +183,10 @@ def test_memory_card_units(device):
     assert device.run("now").returncode == 0, device.log()
     snap = device.snaps("ps2")[0]
     assert names(device, "ps2", snap) == [f"{cards}/Mcd001.ps2"]
-    assert lines(device, r" new ps2 Mcd002\.ps2$")
+    assert new_keys(device, "ps2") == [] and seen(device, "ps2") == ("Mcd001.ps2", ["Mcd001.ps2", "Mcd002.ps2", "_shared"])
+    device.put(f"{cards}/Mcd003.ps2", "card three")
+    device.run("now")
+    assert new_keys(device, "ps2") == ["Mcd003.ps2"]
 
 
 def test_the_installed_copy_has_the_games_file(device):

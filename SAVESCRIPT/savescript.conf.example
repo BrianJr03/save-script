@@ -69,8 +69,9 @@ ENABLED=retroarch,ppsspp,ppssppduo,ppsspp_free,dolphin,duckstation,aethersx2,aza
 # Each key is a game's key from savescript_games.txt (the "games" command), as exact text:
 # a title id or game code, a file name for RetroArch and melonDS, a memory card's file
 # name (Mcd001.ps2), or _shared for the data no one game owns (system saves, shared
-# folders). With STATES=1 a chosen game's states come along. A game that shows up later
-# and isn't chosen is logged once as "new <emu> <key>". Example:
+# folders). With STATES=1 a chosen game's states come along. A game that shows up after
+# you chose (or changed) an emulator's games, and isn't chosen, is logged once as
+# "new <emu> <key>". Example:
 #   GAMES_dolphin="SMNE|GM4E01|_shared"
 #
 # Upgrading from 0.1.2 or older: with no GAMES_ lines, nothing is backed up anymore

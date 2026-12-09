@@ -108,9 +108,11 @@ Each emulator backs up only the games you choose, by their keys from `savescript
   applied: a game that isn't chosen is left out even when it sits inside a chosen folder,
   and changes to it never count as a change. With `STATES=1` a chosen game's states come
   along. The `.meta` file says which games it has (`games=SMNE|_shared`).
-- When a game is there but not chosen, the log says `new <emu> <key>` once, so ThorSM can
-  show it as new. SaveScript remembers the games it reported (and every game you ever
-  chose) in `.games_seen` in the emulator's backup folder.
+- The first backup after you choose (or change) an emulator's games remembers every game
+  that is there, without a log line: you just picked from them. After that, a game that
+  shows up and isn't chosen is logged once as `new <emu> <key>`, so ThorSM can show it as
+  new. SaveScript keeps the games it has seen (and every game you ever chose) in
+  `.games_seen` in the emulator's backup folder.
 - If none of the chosen games is there, the log says `skip <emu> no chosen game found`.
 - Games you untick keep their old snapshots; those are pruned as usual.
 - An emulator without a games scanner (see `docs/emulators.md`) has a single `_shared` unit
