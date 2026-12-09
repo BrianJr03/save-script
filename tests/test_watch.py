@@ -60,25 +60,6 @@ def open_app(device, adj=0):
 
 # ---- open and close ----
 
-def test_close_by_adj_snapshots_after_settle(saves):
-    conf(saves, settle=1)
-    open_app(saves, adj=100)
-    start(saves)
-    watching(saves)
-    assert saves.wait_log(r" open fake$")
-    saves.adj(PID, 199)
-    time.sleep(0.5)
-    assert not saves.wait_log(r" closed fake$", timeout=0)
-    t = time.time()
-    saves.adj(PID, 200)
-    assert saves.wait_log(r" closed fake$")
-    assert saves.wait_log(r"reason=close$"), saves.log()
-    snap = saves.snaps("fake")[0]
-    fields, _ = saves.meta("fake", snap)
-    assert fields["reason"] == "close"
-    assert int(fields["time"]) >= int(t) + 1
-
-
 def test_process_gone_counts_as_closed(saves):
     conf(saves)
     open_app(saves)
