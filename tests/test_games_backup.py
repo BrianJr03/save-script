@@ -183,7 +183,7 @@ def test_memory_card_units(device):
     assert device.run("now").returncode == 0, device.log()
     snap = device.snaps("ps2")[0]
     assert names(device, "ps2", snap) == [f"{cards}/Mcd001.ps2"]
-    assert new_keys(device, "ps2") == [] and seen(device, "ps2") == ("Mcd001.ps2", ["Mcd001.ps2", "Mcd002.ps2", "_shared"])
+    assert new_keys(device, "ps2") == [] and seen(device, "ps2") == ("Mcd001.ps2", ["Mcd001.ps2", "Mcd002.ps2"])  # _shared has no files here
     device.put(f"{cards}/Mcd003.ps2", "card three")
     device.run("now")
     assert new_keys(device, "ps2") == ["Mcd003.ps2"]
@@ -197,3 +197,51 @@ def test_the_installed_copy_has_the_games_file(device):
     assert os.path.isfile(os.path.join(run_dir, "savescript_games.sh"))
     assert device.run("now", folder=run_dir).returncode == 0, device.log()
     assert device.meta("ra", device.snaps("ra")[0])[0]["games"] == FUSION
+
+
+DOL = "/data/media/0/Android/data/org.dolphinemu.dolphinemu/files"
+WII = f"{DOL}/Wii/title/00010000"
+
+
+def dolphin(device, games):
+    """Dolphin (its real resolver and scanner): New Super Mario Bros. Wii (534d4e45 = SMNE)
+    with a save, and ROLE (524f4c45) installed with an empty data folder, as on the Thor."""
+    device.conf(f'SETTLE=0\nSTATES=0\nENABLED=dolphin\n'
+                f'EMU_dolphin="org.dolphinemu.dolphinemu|@dolphin_saves|@dolphin_states"\nGAMES_dolphin="{games}"\n')
+    device.put(f"{WII}/534d4e45/data/NerSMBW.sav", "nsmb save")
+    device.put(f"{WII}/524f4c45/content/title.tmd", "installed")
+    os.makedirs(device.dev(f"{WII}/524f4c45/data"), exist_ok=True)
+    device.put(f"{DOL}/Wii/shared2/sys/SYSCONF", "sysconf")
+    device.put(f"{DOL}/GC/SRAM.raw", "sram")
+
+
+def test_a_game_with_an_empty_save_folder_is_not_a_game(device):
+    dolphin(device, "SMNE|_shared")
+    assert device.run("now").returncode == 0, device.log()
+    assert seen(device, "dolphin") == ("SMNE|_shared", ["SMNE", "_shared"])
+    # Another installed title with no save yet: still nothing new.
+    os.makedirs(device.dev(f"{WII}/53335845/data"))
+    device.run("now")
+    assert new_keys(device, "dolphin") == [] and "S3XE" not in seen(device, "dolphin")[1]
+    # Once it saves, it's a game, and new once.
+    device.put(f"{WII}/53335845/data/save.bin", "s3xe save")
+    device.run("now")
+    device.run("now")
+    assert new_keys(device, "dolphin") == ["S3XE"]
+    # The listing agrees: the same games, ROLE in neither.
+    device.run("games", "dolphin")
+    listed = {line.split("\t")[2] for line in open(os.path.join(device.here, "savescript_games.txt"))
+              if line.startswith("GAME\t")}
+    assert listed == set(seen(device, "dolphin")[1]) == {"SMNE", "S3XE", "_shared"}
+
+
+def test_choosing_a_game_with_no_files_takes_nothing_of_it(device):
+    dolphin(device, "ROLE")
+    device.run("now")
+    assert device.snaps("dolphin") == []
+    assert device.log_lines()[-1].endswith(" skip dolphin no chosen game found")
+    dolphin(device, "ROLE|SMNE")
+    assert device.run("now").returncode == 0, device.log()
+    snap = device.snaps("dolphin")[0]
+    assert device.meta("dolphin", snap)[0]["games"] == "SMNE"
+    assert names(device, "dolphin", snap) == [f"{WII}/534d4e45/data/NerSMBW.sav"]
