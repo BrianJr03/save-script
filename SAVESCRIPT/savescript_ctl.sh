@@ -23,7 +23,7 @@
 # SB_ROOT (empty on the device) is put in front of every absolute path, so the tests can
 # run this file against a fake device tree.
 
-VERSION=0.1.1
+VERSION=0.1.2
 
 R=${SB_ROOT:-}
 RUN=/data/local/tmp/savescript
@@ -31,6 +31,8 @@ BOOTF=/data/boot_start.sh
 PROC=/proc
 LOG=$R$RUN/savescript_log.txt
 LOCKD=$R$RUN/snap.lock
+WLOCK=$R$RUN/watch.lock
+WPIDF=$R$RUN/watch.pid
 # The folder with the launchers, config and status file. The watcher sets it again.
 set_here() {
   HERE=$1
@@ -52,6 +54,7 @@ LOG_KEEP=3000
 TAB=$(printf '\t')
 W=
 MARKER=
+DEAD_PIDS=
 SNAP_FORCE=0
 SNAP_SUFFIX=
 SNAP_STATES=
@@ -67,11 +70,43 @@ autostart_state() {
   if grep -qF "$WATCH" "$R$BOOTF" 2>/dev/null; then echo on; else echo off; fi
 }
 
+# True when pid $1 is alive and its command line names savescript_watch. One-shot
+# savescript_ctl.sh runs (now, restore, ...) never match.
+watcher_alive() {
+  case $1 in ''|*[!0-9]*) return 1 ;; esac
+  kill -0 "$1" 2>/dev/null || return 1
+  tr '\000' ' ' < "$R$PROC/$1/cmdline" 2>/dev/null | grep -q savescript_watch
+}
+
+# A watcher killed with SIGKILL (Android kills everything the firmware's root service
+# started when it restarts) leaves its "running (pid N)" status line and watch.lock behind.
+# Before a command, each such pid is logged once, added to DEAD_PIDS, and its lock cleared.
+note_dead_watcher() {
+  sp=$(sed -n '2s/^[0-9-]* [0-9:]*  running (pid \([0-9][0-9]*\))$/\1/p' "$STATUS" 2>/dev/null)
+  lp=$(cat "$WLOCK/pid" 2>/dev/null)
+  case $lp in *[!0-9]*) lp= ;; esac
+  for dp in $sp $lp; do
+    case " $DEAD_PIDS " in *" $dp "*) continue ;; esac
+    watcher_alive "$dp" && continue
+    DEAD_PIDS="${DEAD_PIDS:+$DEAD_PIDS }$dp"
+    log "watch: ended unexpectedly (pid $dp)"
+  done
+  case " $DEAD_PIDS " in *" ${lp:-none} "*) ;; *) return 0 ;; esac
+  # Only while the lock is still the dead watcher's: a new one may be taking it over.
+  [ "$(cat "$WLOCK/pid" 2>/dev/null)" = "$lp" ] && rm -rf "$WLOCK" "$WPIDF" "$R$RUN/watch.state" "$R$RUN/watch.work.$lp"
+  return 0
+}
+
 # Rewrites the status file. $1 is the one line that says what just happened. A snapshot
-# the watcher started keeps the watcher's "running (pid N)" line.
+# the watcher started keeps the watcher's "running (pid N)" line. After a watcher ended
+# unexpectedly (note_dead_watcher), any other line says so first.
 say() {
   sline=$1
   case $SAVESCRIPT_WATCHER in ''|*[!0-9]*) ;; *) sline="running (pid $SAVESCRIPT_WATCHER)" ;; esac
+  case $sline in
+    running*) ;;
+    *) [ -n "$DEAD_PIDS" ] && sline="watcher ended unexpectedly; $sline" ;;
+  esac
   {
     echo "SAVESCRIPT"
     echo "$(date '+%Y-%m-%d %H:%M:%S')  $sline"
@@ -643,6 +678,7 @@ main() {
   # Tests only: a /proc/<pid> entry under SB_ROOT, so lock owners look alive.
   [ "${SB_FAKE_PROC:-0}" = 1 ] && mkdir -p "$R$PROC/$$"
   load_conf
+  case $1 in list|report|restore|prune|now|start|stop|autostart|uninstall) note_dead_watcher ;; esac
   case $1 in
     list) cmd_list "$2" ;;
     report) detect_tools; cmd_report ;;

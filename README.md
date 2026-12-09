@@ -34,7 +34,7 @@ three folders deep in internal storage) and runs it, so the folder can be moved.
 | `savescript_report.sh` | Write `savescript_report.txt` (settings, tools, save folders, log) |
 | `savescript_run.sh` | Start watching: back up each emulator after you close it |
 | `savescript_stop.sh` | Stop watching |
-| `savescript_autostart_on.sh` / `_off.sh` | Start watching at every boot, or stop that |
+| `savescript_autostart_on.sh` / `_off.sh` | Start watching at every boot and after the root service restarts, or stop that |
 | `savescript_uninstall.sh` | Stop watching and remove everything outside the folder. Backups are kept |
 
 After every run, `savescript_status.txt` in the folder says what happened and shows the last
@@ -108,12 +108,23 @@ the config whenever you change it.
 
 `stop` ends the watcher (it is killed if it does not stop within 10 seconds).
 
+A watcher that is killed outright (for example when the root service restarts, see
+[Autostart](#autostart)) cannot clean up after itself, so the status file can still say
+`running (pid N)`. The next command you run notices that no watcher has that pid, logs
+`watch: ended unexpectedly (pid N)`, clears what it left behind, and the status file says
+`watcher ended unexpectedly` before that command's result. `start` brings the watcher back.
+
 ### Autostart
 
-`autostart on` adds one line to `/data/boot_start.sh`, which the firmware runs at every
-boot:
+`autostart on` adds one line to `/data/boot_start.sh`:
 
     sh /data/local/tmp/savescript/savescript_watch.sh >/dev/null 2>&1 & # savescript
+
+The Thor's root service runs that file every time it starts: at every boot, and again
+whenever the service restarts, which can happen when an app that uses it, like ThorSM, is
+updated. A restart ends every script the service started, including the watcher, and only
+the ones with autostart on come back. So with autostart on, the watcher comes back by
+itself; with it off, run `savescript_run.sh` (or Start in ThorSM) again.
 
 At boot the watcher waits until Android has finished starting and the storage that `DEST` is on
 is mounted. `autostart off` removes the line.
