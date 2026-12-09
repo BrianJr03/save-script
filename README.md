@@ -160,9 +160,8 @@ An emulator with nothing to back up is logged as `missing <emu> not installed`,
 `missing <emu> <path>` or `missing <emu> no save folder found`. For Azahar, Azahar Plus
 and Lime3DS, only saves are kept by default: game saves and extdata, CTGP-7's saves, the
 Mario Kart 64 port's save and the system saves. Installed games, homebrew, mods and
-LayeredFS folders are left out
-(`docs/emulators.md` lists them). Set `AZAHAR_FULL_SDMC=1` to back up their whole `sdmc`
-folder, installed games still excluded.
+LayeredFS folders are left out (`docs/emulators.md` lists them). Set `AZAHAR_FULL_SDMC=1`
+to back up their whole `sdmc` folder, installed games still excluded.
 
 To leave files out of an emulator's snapshots, add `EXCLUDE_<id>="<glob>,<glob>"`. Each glob
 is relative to that emulator's folders; a matching folder is left out with everything in it,
