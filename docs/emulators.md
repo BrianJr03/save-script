@@ -45,6 +45,25 @@ ENABLED=retroarch,ppsspp,ppssppduo,ppsspp_free,dolphin,duckstation,aethersx2,aza
 
 `...` is `/data/media/0/Android/data/<package>`.
 
+## Games list
+
+`games` (see the README) splits each emulator's folders into games. Its scanners live in
+`savescript_resolve.sh` as `sb_games_<name>`; the `<saves>` spec picks one (`@dolphin_saves`
+uses `dolphin`, a fixed `.../memcards` path `memcards`, `.../nand/user/save` `switch`). Other
+emulators are listed as one `_shared` entry per folder.
+
+| Emulator | Key | Grouped under one key | Name | Shared (`_shared`) |
+|---|---|---|---|---|
+| Dolphin (GC) | game code + maker from the GCI file (`GM4E01`); raw cards (`MemoryCardA.USA.raw`) are `card` | every GCI file of the game, in any region folder | GCI comment (not Japanese saves) | `SRAM.raw` and the rest of `GC` |
+| Dolphin (Wii) | game code its title id spells (`534d4e45` is `SMNE`) | `title/00010000`, `00010001` and `00010004` (Mario Kart Wii saves there) | save banner | system menu and channel data, `shared2`, `sys`, `ticket`; installed content is never listed |
+| Dolphin states | the game's key (`SMNE01.s01` is `SMNE` when the game has a Wii save) | | | `lastState.sav` |
+| Azahar, Azahar Plus, Lime3DS | title id (`0004000000055d00`), `CTGP-7`, `MK64` | the save, the extdata from the same id, the states | extdata icon | the rest of `sdmc` and `nand` (system saves) |
+| PPSSPP | 9-character game id (`ULUS10041`) | its `SAVEDATA` folders (`DATA00`, `SYSDATA`, ...), its states | `PARAM.SFO` TITLE | files directly in `SAVEDATA` |
+| RetroArch | path in the save folder without the extension (`mGBA/<name>`) | `.srm`, `.rtc` and other files of the game, its `.state*` files | the file name | a core's own folders |
+| melonDS | file name without `.sav` | the `.sav` and its `.mlN` states | the file name | none; nothing else is listed (the custom save folder can hold ROMs) |
+| NetherSX2, DuckStation | card file name (`Mcd001.ps2`), kind `card`; states by serial (`SCUS-97330`) | | | |
+| Eden and other Switch emulators | title id (`01006A800016E000`) | the title's folder for every user | | the rest of `nand/user/save` |
+
 ## Not enabled (UNVERIFIED)
 
 These lines ship commented out in `savescript.conf.example`. Remove the `#`

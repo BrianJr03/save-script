@@ -46,8 +46,14 @@ def test_restore_lib_ships_in_the_package():
 def test_ci_zip_check_lists_every_script():
     ci = open(os.path.join(os.path.dirname(PACKAGE), ".github", "workflows", "ci.yml")).read()
     for f in ("savescript_ctl.sh", "savescript_resolve.sh", "savescript_restore.sh",
-              "savescript_service.sh", "savescript_watch.sh"):
+              "savescript_service.sh", "savescript_watch.sh", "savescript_games.sh"):
         assert f in ci, f
+
+
+def test_games_lib_ships_in_the_package():
+    text = open(os.path.join(PACKAGE, "savescript_games.sh"), newline="").read()
+    assert "\r" not in text
+    assert "cmd_games()" in text and "games_units()" in text
 
 
 def test_watcher_and_service_ship_in_the_package():

@@ -46,7 +46,7 @@ jobs:
           chmod 644 SAVESCRIPT/*
           zip -r -X SaveScript.zip SAVESCRIPT -x 'SAVESCRIPT/savescript.conf'
           unzip -l SaveScript.zip
-          for f in savescript_ctl.sh savescript_service.sh savescript_watch.sh savescript_resolve.sh savescript_restore.sh savescript.conf.example; do
+          for f in savescript_ctl.sh savescript_service.sh savescript_watch.sh savescript_resolve.sh savescript_restore.sh savescript_games.sh savescript.conf.example; do
             unzip -l SaveScript.zip "SAVESCRIPT/$f" > /dev/null || { echo "missing $f"; exit 1; }
           done
           sha=$(sha256sum SaveScript.zip | cut -d ' ' -f 1)
