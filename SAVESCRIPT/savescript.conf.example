@@ -101,8 +101,9 @@ EMU_aethersx2="xyz.aethersx2.android|/data/media/0/Android/data/xyz.aethersx2.an
 # leave their content folders (sdmc/Nintendo 3DS/<id0>/<id1>/title/<high>/<low>/content
 # and nand/<id0>/title/<high>/<low>/content, source: Azahar am.cpp) out of
 # snapshots. Game saves (title/.../data) and extdata stay in. Of the rest of
-# sdmc, only CTGP-7's saves (CTGP-7/savefs and CTGP-7savebak) are kept; homebrew,
-# mods and LayeredFS folders (3ds, luma, cias, mod repos) are left out.
+# sdmc, only CTGP-7's saves (CTGP-7/savefs and CTGP-7savebak) and the Mario Kart 64
+# port's save (3ds/MK64/eeprom.bin) are kept; homebrew, mods and LayeredFS folders
+# (the rest of 3ds, luma, cias, mod repos) are left out.
 EMU_azahar="org.azahar_emu.azahar|@azahar_saves|@azahar_states"
 EMU_azaharplus="io.github.azaharplus.android|@azahar_saves|@azahar_states"
 EXCLUDE_azahar="Nintendo 3DS/*/*/title/*/*/content,00000000000000000000000000000000/title/*/*/content"

@@ -89,6 +89,9 @@ def thor_tree(device):
     device.put(f"{SDMC}/CTGP-7/gamefs/Course/big.szs", "mod data")
     device.put(f"{SDMC}/CTGP-7savebak/mod/races.sav", "older ctgp save")
     device.put(f"{SDMC}/3ds/MK64/mk64.z64", "rom")
+    device.put(f"{SDMC}/3ds/MK64/mk64.o2r", "assets")
+    device.put(f"{SDMC}/3ds/MK64/eeprom.bin", "mk64 save")
+    device.put(f"{SDMC}/3ds/sm64ds/sm64ds.3dsx", "homebrew")
     device.put(f"{SDMC}/sm64ds/repo/build/x.bin", "repo")
     device.put(f"{SDMC}/luma/titles/00040000000ABC00/romfs/x", "layeredfs")
     device.put(f"{SDMC}/boot.3dsx", "homebrew")
@@ -98,7 +101,7 @@ def thor_tree(device):
 
 SAVES_ONLY = sorted(p[1:] for p in (
     f"{TITLE}/data/00000001/main", EXTDATA, f"{SDMC}/CTGP-7/savefs/mod/races.sav",
-    f"{SDMC}/CTGP-7savebak/mod/races.sav", SYSDATA))
+    f"{SDMC}/CTGP-7savebak/mod/races.sav", f"{SDMC}/3ds/MK64/eeprom.bin", SYSDATA))
 
 
 def test_azahar_backs_up_saves_only(device):
@@ -110,10 +113,14 @@ def test_azahar_backs_up_saves_only(device):
     assert [row[-1] for row in device.meta("azaharplus", snap)[1]] == SAVES_ONLY
     device.put(f"{SDMC}/sm64ds/repo/build/x.bin", "repo changed")
     device.put(f"{SDMC}/3ds/new.3dsx", "new homebrew")
+    device.put(f"{SDMC}/3ds/MK64/mk64.o2r", "assets changed")
     device.run("now", "azaharplus")
     assert device.log_lines()[-1].endswith("skip azaharplus unchanged")
+    device.put(f"{SDMC}/3ds/MK64/eeprom.bin", "mk64 save, a new lap record")
+    device.run("now", "azaharplus")
+    assert re.search(r" backup azaharplus snap=\S+ files=6 changed=1 ", device.log_lines()[-1]), device.log_lines()[-1]
     device.run("report")
-    assert f"  saves exclude {SDMC}/3ds\n" in device.report()
+    assert f"  saves exclude {SDMC}/3ds/MK64/mk64.z64\n" in device.report()
 
 
 def test_azahar_full_sdmc_opt_in_and_restore(device):
