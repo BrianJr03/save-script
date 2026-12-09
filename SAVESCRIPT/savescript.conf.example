@@ -12,10 +12,12 @@ DEST=/sdcard/SaveBackups
 # version that made them, so this is off by default.
 STATES=0
 
-# How many of the latest snapshots to keep per emulator.
+# How many of the latest snapshots to keep per emulator. Older ones are deleted after
+# each new snapshot and by "prune". The newest snapshot is never deleted.
 KEEP=10
 
-# Also keep one snapshot per day for this many days.
+# Also keep the newest snapshot of each day for this many days. Pre-restore snapshots
+# (taken before every restore, id ending in -prerestore) are kept for 30 days on top.
 KEEP_DAILY=7
 
 # While an emulator stays open, take a snapshot every this many minutes (0 = off).

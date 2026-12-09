@@ -49,15 +49,53 @@ lines of the log.
 | `now [emu\|all]` | Snapshot the enabled emulators (or one). Skips an emulator whose files did not change. If files change while they are being copied, it waits `SETTLE` seconds and tries once more, then keeps the previous snapshot. |
 | `list [emu]` | Write `savescript_list.txt`, one line per snapshot: `SNAP <emu> <id> <unix-time> <bytes> <files> <emu-version> <has-states 0\|1>` |
 | `report` | Write `savescript_report.txt` |
-| `start`, `stop`, `restore <emu> <id>`, `prune`, `autostart on\|off`, `uninstall` | Coming in a later version |
+| `restore <emu> <id>` | Put a snapshot back. See [Restore](#restore). |
+| `prune [emu\|all]` | Delete old snapshots by the retention rules below. `now` also prunes an emulator after each new snapshot. |
+| `start`, `stop`, `autostart on\|off`, `uninstall` | Coming in a later version |
 
 ## Where snapshots go
 
 `DEST` (default `/sdcard/SaveBackups`, an SD card path works too) gets one folder per
 emulator. Each snapshot is `<YYYY-MM-DD_HHMMSS>.tar.gz` plus a `.meta` file with the time,
 size, file count, emulator version, whether states are included, and the list of files.
-Owners, permissions and SELinux labels are kept inside the archive, so they survive an
-exFAT SD card. When `tar` or `gzip` is missing, a snapshot is a plain folder instead.
+Owners, permissions and SELinux labels are recorded in the archive, but a restore does not
+use them (see below). When `tar` or `gzip` is missing, a snapshot is a plain folder instead.
+
+## Restore
+
+`sh savescript_ctl.sh restore <emu> <snapshot-id>` puts a snapshot's files back. Files that
+were added after the snapshot are left alone. It needs `savescript_restore.sh` next to
+`savescript_ctl.sh`. Step by step:
+
+1. The snapshot is unpacked into a private folder and checked. Every file must sit under
+   one of the emulator's save folders (and state folders, if the snapshot has states).
+   Absolute paths, `..`, links and special files are refused. If anything fails, the log
+   says `error <emu> unsafe snapshot` and nothing changes.
+2. The emulator is force-stopped. If it is still running after 10 seconds, nothing changes.
+3. A pre-restore snapshot (id ending in `-prerestore`) is taken of the current files, even
+   if nothing changed since the last one. If it fails, nothing changes.
+4. The files are copied into place. New files and folders get the owner, permissions and
+   SELinux label of the folder they go into (`chcon`, or `restorecon` when `chcon` is
+   missing); replaced files keep their permissions. On an SD card (exFAT) there are no
+   owners or labels, so this step is skipped.
+
+The log line is `restore <emu> snap=<id> pre=<pre-restore id> warn=<none|version>`.
+`warn=version` means the snapshot has save states and the installed emulator version
+differs from the one that made them, so the states may not load. The saves still restore.
+While a restore runs, the file `restoring.<emu>` in `/data/local/tmp/savescript` tells the
+watcher to leave that emulator alone. To undo a restore, restore the pre-restore snapshot.
+
+## Retention
+
+After each new snapshot, and with `prune`, SaveScript keeps per emulator:
+
+- the newest `KEEP` snapshots,
+- the newest snapshot of each day for the last `KEEP_DAILY` days,
+- every pre-restore snapshot for 30 days,
+- and always the newest snapshot of all.
+
+Everything else is deleted, archive and `.meta` together. Files and folders in the backup
+folder whose names are not snapshot ids are never touched.
 
 ## Configuration
 

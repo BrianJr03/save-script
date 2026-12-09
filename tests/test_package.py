@@ -36,6 +36,18 @@ def test_resolver_ships_in_the_package():
     assert os.path.isfile(os.path.join(PACKAGE, "savescript_resolve.sh"))
 
 
+def test_restore_lib_ships_in_the_package():
+    text = open(os.path.join(PACKAGE, "savescript_restore.sh"), newline="").read()
+    assert "\r" not in text
+    assert "cmd_restore()" in text and "cmd_prune()" in text
+
+
+def test_ci_zip_check_lists_every_script():
+    ci = open(os.path.join(os.path.dirname(PACKAGE), ".github", "workflows", "ci.yml")).read()
+    for f in ("savescript_ctl.sh", "savescript_resolve.sh", "savescript_restore.sh"):
+        assert f in ci, f
+
+
 def test_ctl_has_version_and_no_crlf():
     text = open(os.path.join(PACKAGE, "savescript_ctl.sh"), newline="").read()
     assert re.search(r"^VERSION=\d+\.\d+\.\d+$", text, re.M)

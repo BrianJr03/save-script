@@ -265,7 +265,7 @@ def test_lock_respects_live_pid_via_sb_root(saves):
 
 
 def test_later_commands_are_stubs(saves):
-    for cmd in ("start", "stop", "restore", "prune", "autostart", "uninstall"):
+    for cmd in ("start", "stop", "autostart", "uninstall"):
         r = saves.run(cmd)
         assert r.returncode == 2, cmd
         assert saves.status()["state"] == f"{cmd}: not yet available in this version"
