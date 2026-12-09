@@ -168,6 +168,7 @@ load_conf() {
   ENABLED=$(conf_get ENABLED)
   CLOSE_ADJ=$(conf_int CLOSE_ADJ 200)
   AUTOSTART=$(conf_get AUTOSTART)
+  AZAHAR_FULL_SDMC=$(conf_int AZAHAR_FULL_SDMC 0)  # read by savescript_resolve.sh
 }
 
 # Every emulator id that has an EMU_ line.
@@ -263,7 +264,8 @@ spec_paths() {
   esac
 }
 
-# $1 emu -> $W/resolved, lines "<saves|states>\t<ok|missing|error>\t<path or message>".
+# $1 emu -> $W/resolved, lines "<saves|states>\t<ok|missing|error|exclude>\t<path or message>".
+# A resolver line "-<path>" names a file or folder to leave out (exclude).
 resolve_emu() {
   : > "$W/resolved"
   if ! emu_spec "$1"; then
@@ -278,13 +280,16 @@ resolve_emu() {
       [ -n "$p" ] || continue
       case $p in
         '!'*) printf '%s\terror\t%s\n' $kind "${p#!}" >> "$W/resolved"; continue ;;
-        /*) ;;
+        -/*) p=${p#-}; st=exclude ;;
+        /*) st= ;;
         *) printf '%s\terror\tnot absolute: %s\n' $kind "$p" >> "$W/resolved"; continue ;;
       esac
       case $p in *'/../'*|*/..|*'/./'*|*/.) printf '%s\terror\tbad path: %s\n' $kind "$p" >> "$W/resolved"; continue ;; esac
       rp=$(read_path "$p")
-      case $dest_r/ in "$rp"/*) printf '%s\terror\tDEST is inside %s\n' $kind "$p" >> "$W/resolved"; continue ;; esac
-      if [ -e "$R$rp" ]; then st=ok; else st=missing; fi
+      if [ -z "$st" ]; then
+        case $dest_r/ in "$rp"/*) printf '%s\terror\tDEST is inside %s\n' $kind "$p" >> "$W/resolved"; continue ;; esac
+        if [ -e "$R$rp" ]; then st=ok; else st=missing; fi
+      fi
       printf '%s\t%s\t%s\n' $kind $st "$rp" >> "$W/resolved"
     done < "$W/res"
   done
@@ -442,10 +447,11 @@ snap_emu_body() {
   if ! resolve_emu "$emu"; then
     log "error $emu no usable EMU_$emu line"; return 1
   fi
-  : > "$W/srcs.all"; : > "$W/miss"; has_states=0; res_err=0
+  : > "$W/srcs.all"; : > "$W/miss"; : > "$W/rexcl"; has_states=0; res_err=0
   while IFS="$TAB" read -r kind st p; do
     case $st in
       error) log "error $emu $p"; res_err=1; continue ;;
+      exclude) printf '%s\n' "${p#/}" >> "$W/rexcl"; continue ;;
       missing) [ $kind = saves ] || [ "$states_on" = 1 ] && printf '%s\n' "$p" >> "$W/miss"; continue ;;
     esac
     [ $kind = states ] && [ "$states_on" != 1 ] && continue
@@ -460,6 +466,7 @@ snap_emu_body() {
     RESULT=missing; return 0
   fi
   build_excludes "$emu"
+  cat "$W/rexcl" >> "$W/excl"
   # Another emulator in this run already had the same folders (cmd_now keeps done.<emu>).
   cat "$W/srcs" "$W/excl" > "$W/key"
   for f in "$W"/done.*; do

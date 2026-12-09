@@ -63,9 +63,9 @@ def prefs(root, pkg, body, name=None):
     put(root, f"/data/data/{pkg}/shared_prefs/{name or pkg + '_preferences.xml'}", xml)
 
 
-def run(shell, root, func, pkg):
+def run(shell, root, func, pkg, **extra_env):
     cmd = f". ./savescript_resolve.sh; {func} '{pkg}'; echo \"rc=$?\""
-    env = {"PATH": os.environ["PATH"], "SB_ROOT": str(root)}
+    env = {"PATH": os.environ["PATH"], "SB_ROOT": str(root), **extra_env}
     out = subprocess.run(
         shell + ["-c", cmd], cwd=RESOLVER.parent, env=env, capture_output=True, text=True, timeout=30
     )
@@ -209,6 +209,34 @@ def test_azahar_key_in_other_prefs_file_and_xml_entities(shell, root):
     uri = "content://com.android.externalstorage.documents/tree/primary%3AA%26B&amp;C"
     prefs(root, "org.azahar_emu.azahar", f'<string name="CITRA_DIRECTORY">{uri}</string>\n', name="other.xml")
     assert run(shell, root, "sb_res_azahar_states", "org.azahar_emu.azahar") == [f"{MEDIA}/A&B&C/states"]
+
+
+AZ_BASE = "/storage/3A0D-5000/Ayn Thor/Azahar"
+
+
+def thor_sdmc(root):
+    """The top of sdmc as found on the user's Thor, plus luma and a loose file."""
+    for d in ("Nintendo 3DS", "3ds", "CTGP-7savebak", "sm64ds", "luma", "Screenshots", "cheats"):
+        mkdir(root, f"{AZ_BASE}/sdmc/{d}")
+    for d in ("savefs", "gamefs", "MyStuff", "config"):
+        mkdir(root, f"{AZ_BASE}/sdmc/CTGP-7/{d}")
+    put(root, f"{AZ_BASE}/sdmc/boot.3dsx", "x")
+    prefs(root, "io.github.azaharplus.android", f'<string name="CITRA_DIRECTORY">{AZAHAR_URI}</string>\n')
+
+
+def test_azahar_leaves_out_mods_and_homebrew(shell, root):
+    thor_sdmc(root)
+    out = run(shell, root, "sb_res_azahar_saves", "io.github.azaharplus.android")
+    assert out[:2] == [f"{AZ_BASE}/sdmc", f"{AZ_BASE}/nand"]
+    left_out = ("3ds", "sm64ds", "luma", "Screenshots", "cheats", "boot.3dsx",
+                "CTGP-7/gamefs", "CTGP-7/MyStuff", "CTGP-7/config")
+    assert sorted(out[2:]) == sorted(f"-{AZ_BASE}/sdmc/{n}" for n in left_out)
+
+
+def test_azahar_full_sdmc_leaves_nothing_out(shell, root):
+    thor_sdmc(root)
+    out = run(shell, root, "sb_res_azahar_saves", "io.github.azaharplus.android", AZAHAR_FULL_SDMC="1")
+    assert out == [f"{AZ_BASE}/sdmc", f"{AZ_BASE}/nand"]
 
 
 def test_azahar_without_prefs_prints_nothing(shell, root):

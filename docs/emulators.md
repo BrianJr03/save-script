@@ -36,7 +36,7 @@ ENABLED=retroarch,ppsspp,ppssppduo,ppsspp_free,dolphin,duckstation,aethersx2,aza
 | dolphin | org.dolphinemu.dolphinemu | `GC`, `Wii` | `StateSaves` | Under `Android/data/<package>/files`, or the old `/sdcard/dolphin-emu` folder if that's the only one. | Verified: Dolphin source (DirectoryInitialization.kt), folders on a Thor |
 | duckstation | com.github.stenzek.duckstation | `.../files/memcards` | `.../files/savestates` | Fixed path under `Android/data/<package>`. | Verified: DuckStation source (android_strings.h, settings.cpp). Not tested on a device |
 | aethersx2 | xyz.aethersx2.android | `.../files/memcards` | `.../files/sstates` | Fixed path. NetherSX2 uses the same package. | Verified: folders on a Thor |
-| azahar | org.azahar_emu.azahar | `<user dir>/sdmc`, `<user dir>/nand` | `<user dir>/states` | User folder from the `CITRA_DIRECTORY` setting (older Lime3DS builds: `LIME3DS_DIRECTORY`). | Verified: Azahar source (PermissionsHandler.kt, common_paths.h) |
+| azahar | org.azahar_emu.azahar | the save parts of `<user dir>/sdmc` and `<user dir>/nand` (see [Azahar](#azahar-what-is-backed-up)) | `<user dir>/states` | User folder from the `CITRA_DIRECTORY` setting (older Lime3DS builds: `LIME3DS_DIRECTORY`). | Verified: Azahar source (PermissionsHandler.kt, common_paths.h, archive_source_sd_savedata.cpp, archive_extsavedata.cpp, archive_systemsavedata.cpp), folders on a Thor |
 | azaharplus | io.github.azaharplus.android | same as azahar | same as azahar | Same as azahar. | Verified: AzaharPlus source, settings on a Thor |
 | lime3ds | io.github.lime3ds.android | same as azahar | same as azahar | Same as azahar. Its lines are commented out and it's not in `ENABLED`, because it usually shares Azahar Plus's folder. | Verified: Lime3DS source, settings on a Thor |
 | melonds | me.magnum.melonds | `.../files/saves`, plus the custom save folder | `.../files/savestates` | The custom save folder (`sram_dir`) is added when "save next to ROM" (`use_rom_dir`) is off. States are listed only when they're stored in the app folder (`save_state_location=internal_dir`); otherwise they sit with the saves. | Verified: melonDS source (SharedPreferencesSettingsRepository.kt), saves on a Thor |
@@ -66,9 +66,10 @@ folders exist.
   in the emulator to have SaveScript cover it.
 - RetroArch per-core or per-game overrides that change the save folder aren't
   read; only the main `retroarch.cfg` is.
-- Azahar's `sdmc` and `nand` folders also hold installed games. The default
-  `EXCLUDE_azahar`, `EXCLUDE_azaharplus` and `EXCLUDE_lime3ds` lines leave each
-  title's `content` folder out; saves and extdata are still backed up.
+- Azahar homebrew that keeps its save inside its own `sdmc/3ds` folder (for
+  example a port's `3ds/MK64/eeprom.bin`) isn't covered by default. Set
+  `AZAHAR_FULL_SDMC=1`, or add an `EMU_` line for that folder with an
+  `EXCLUDE_` line for its large files.
 - Dolphin's custom memory card or NAND locations set in its own settings
   aren't read.
 
@@ -85,3 +86,33 @@ name). Folders only count as the same when their `EXCLUDE_` lines match too.
 The watcher backs up one emulator at a time (the one you just closed), so
 there each id still gets its own snapshots. For that reason only Azahar Plus
 is enabled by default; the Lime3DS lines ship commented out.
+
+## Azahar: what is backed up
+
+Azahar, Azahar Plus and Lime3DS keep a 3DS SD card (`sdmc`) and system memory
+(`nand`) in the user folder. By default SaveScript backs up only the parts that
+hold saves:
+
+| Folder | What it holds | Backed up |
+|---|---|---|
+| `sdmc/Nintendo 3DS/<id0>/<id1>/title/<high>/<low>/data` | Game saves | Yes |
+| `sdmc/Nintendo 3DS/<id0>/<id1>/extdata` | Extra save data | Yes |
+| `sdmc/Nintendo 3DS/<id0>/<id1>/title/<high>/<low>/content` | Installed games | No (`EXCLUDE_` lines) |
+| `sdmc/CTGP-7/savefs` | CTGP-7's own saves | Yes |
+| `sdmc/CTGP-7savebak` | CTGP-7's copy of its saves | Yes |
+| the rest of `sdmc/CTGP-7` | CTGP-7's tracks, karts and other files | No |
+| every other folder or file in `sdmc` (`3ds`, `luma`, `cias`, mod repos such as `sm64ds`, `Screenshots`) | Homebrew, mods, LayeredFS files | No |
+| `nand/data/<id0>/sysdata`, `nand/data/<id0>/extdata` | System saves, shared extra data (Play Coins) | Yes |
+| `nand/<id0>/title/<high>/<low>/content` | Installed system titles | No (`EXCLUDE_` lines) |
+
+Sources: Azahar's archive_source_sd_savedata.cpp, archive_extsavedata.cpp,
+archive_systemsavedata.cpp and am.cpp; CTGP-7's folders as found on a Thor.
+`report` lists each left-out path as `saves exclude <path>`.
+
+Set `AZAHAR_FULL_SDMC=1` to back up all of `sdmc` (installed games stay out).
+A snapshot that holds all of `sdmc` (made with that setting, or by SaveScript
+0.1.2 or older) still restores with the default; it also puts back the mod
+and homebrew files it holds, which the pre-restore snapshot doesn't cover.
+
+On the Thor this cut an Azahar snapshot from 3682 files (956 MB, 835 MB
+compressed) to 440 files (41 MB before compression).

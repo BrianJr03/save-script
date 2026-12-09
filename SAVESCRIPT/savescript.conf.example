@@ -100,11 +100,16 @@ EMU_aethersx2="xyz.aethersx2.android|/data/media/0/Android/data/xyz.aethersx2.an
 # user's Thor). sdmc and nand also hold installed titles; the EXCLUDE_ lines
 # leave their content folders (sdmc/Nintendo 3DS/<id0>/<id1>/title/<high>/<low>/content
 # and nand/<id0>/title/<high>/<low>/content, source: Azahar am.cpp) out of
-# snapshots. Game saves (title/.../data) and extdata stay in.
+# snapshots. Game saves (title/.../data) and extdata stay in. Of the rest of
+# sdmc, only CTGP-7's saves (CTGP-7/savefs and CTGP-7savebak) are kept; homebrew,
+# mods and LayeredFS folders (3ds, luma, cias, mod repos) are left out.
 EMU_azahar="org.azahar_emu.azahar|@azahar_saves|@azahar_states"
 EMU_azaharplus="io.github.azaharplus.android|@azahar_saves|@azahar_states"
 EXCLUDE_azahar="Nintendo 3DS/*/*/title/*/*/content,00000000000000000000000000000000/title/*/*/content"
 EXCLUDE_azaharplus="Nintendo 3DS/*/*/title/*/*/content,00000000000000000000000000000000/title/*/*/content"
+# 1 = back up all of Azahar's sdmc folder, mods and homebrew too (installed games stay
+# out). 0 = only the folders above that hold saves.
+AZAHAR_FULL_SDMC=0
 # Lime3DS, an alternative to Azahar Plus: the two usually share one user folder (they did
 # on the user's Thor), so only Azahar Plus is on by default. To use Lime3DS, remove the #
 # from the next two lines and add lime3ds to ENABLED (in place of azaharplus if you only
