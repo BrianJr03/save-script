@@ -20,7 +20,14 @@ EMU_fake="com.example.fake|/sdcard/Fake/saves|/data/media/0/Fake/states"
 def device(tmp_path):
     d = Device(tmp_path)
     d.conf(FAKE_CONF)
-    return d
+    yield d
+    # Never leave a watcher running after a test.
+    pid = d.watch_pid()
+    if pid:
+        try:
+            os.kill(pid, 9)
+        except OSError:
+            pass
 
 
 @pytest.fixture

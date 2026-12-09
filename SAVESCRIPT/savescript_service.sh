@@ -1,0 +1,221 @@
+# savescript_service.sh - start, stop, autostart and uninstall for SaveScript.
+# savescript_ctl.sh sources this file (and savescript_watch.sh does too); it uses the
+# ctl's helpers and variables (R, RUN, PROC, BOOTF, WATCH, BOOT_LINE, SH, W, log, say,
+# lock_snap, label_of, ...). POSIX sh (mksh, dash).
+#
+# The watcher runs from /data/local/tmp/savescript, so it does not depend on internal
+# storage being mounted at boot. /data/boot_start.sh is shared with AynRamScript, which
+# removes its own line with `grep -v dropcache_body` and rewrites the file on every start
+# and stop. SaveScript owns exactly one line there (BOOT_LINE), which never contains
+# "dropcache_body", and leaves every other line as it is.
+
+WLOCK=$R$RUN/watch.lock
+WPIDF=$R$RUN/watch.pid
+BLOCK=$R$RUN/boot.lock
+WANTF=$R$RUN/autostart.on
+HOMEF=$R$RUN/home
+RUN_FILES="savescript_watch.sh savescript_ctl.sh savescript_service.sh savescript_restore.sh savescript_resolve.sh savescript.conf.example"
+
+# True when pid $1 is alive and its command line names savescript_watch. One-shot
+# savescript_ctl.sh runs (now, restore, ...) never match.
+watcher_alive() {
+  case $1 in ''|*[!0-9]*) return 1 ;; esac
+  kill -0 "$1" 2>/dev/null || return 1
+  tr '\000' ' ' < "$R$PROC/$1/cmdline" 2>/dev/null | grep -q savescript_watch
+}
+
+# The running watcher's pid, or nothing.
+watch_pid() {
+  p=$(cat "$WLOCK/pid" 2>/dev/null)
+  watcher_alive "$p" && echo "$p"
+}
+
+# mkdir lock $1. A lock whose pid is gone from /proc is stale and taken over.
+lock_dir() {
+  if mkdir "$1" 2>/dev/null; then echo $$ > "$1/pid"; return 0; fi
+  other=$(cat "$1/pid" 2>/dev/null)
+  case $other in ''|*[!0-9]*) other= ;; esac
+  if [ -n "$other" ] && [ "$other" != $$ ] && [ -d "$R$PROC/$other" ]; then return 1; fi
+  rm -rf "$1"
+  mkdir "$1" 2>/dev/null || return 1
+  echo $$ > "$1/pid"
+}
+
+unlock_dir() {
+  [ "$(cat "$1/pid" 2>/dev/null)" = $$ ] && rm -rf "$1"
+  return 0
+}
+
+# Copies the watcher and what it runs to /data/local/tmp/savescript, and records this
+# folder so the watcher reads the config and writes the status file here.
+install_run() {
+  mkdir -p "$R$RUN" 2>/dev/null || return 1
+  [ -r "$HERE/savescript_watch.sh" ] || { WHY="savescript_watch.sh is missing from $HERE"; return 1; }
+  if [ "$(cd "$HERE" 2>/dev/null && pwd -P)" != "$(cd "$R$RUN" && pwd -P)" ]; then
+    for f in $RUN_FILES savescript.conf; do
+      [ -r "$HERE/$f" ] || continue
+      cp -f "$HERE/$f" "$R$RUN/.$f.tmp" 2>/dev/null && mv -f "$R$RUN/.$f.tmp" "$R$RUN/$f" ||
+        { WHY="cannot write $RUN"; return 1; }
+    done
+    printf '%s\n' "$HERE" > "$HOMEF"
+  fi
+  return 0
+}
+
+# ---- /data/boot_start.sh ----
+# Mode and owner of $1 -> BMODE, BOWNER.
+boot_attrs() {
+  case $STAT_KIND in
+    c) set -- $(stat -c '%a %u:%g' "$1" 2>/dev/null) ;;
+    f) set -- $(stat -f '%Lp %u:%g' "$1" 2>/dev/null) ;;
+    *) set -- ;;
+  esac
+  BMODE=${1:-600}; BOWNER=${2:-0:0}
+}
+
+# Adds (on) or removes (off) BOOT_LINE. Other lines keep their bytes and order. The new
+# file is written next to the old one with its mode, owner and label, then moved over it.
+boot_edit() {
+  f=$R$BOOTF
+  lock_dir "$BLOCK" || { log "error autostart: $BOOTF is being edited by another run"; return 1; }
+  boot_edit_locked "$1"
+  brc=$?
+  unlock_dir "$BLOCK"
+  return $brc
+}
+
+boot_edit_locked() {
+  orig=$W/boot.orig; tmp=${f%/*}/.boot_start.sh.savescript.$$
+  if [ -e "$f" ]; then
+    cat "$f" > "$orig" 2>/dev/null || { log "error autostart: cannot read $BOOTF"; return 1; }
+  elif [ "$1" = off ]; then
+    return 0
+  else
+    : > "$orig"
+  fi
+  n=$(grep -cF "$WATCH" "$orig")
+  if [ "$1" = on ]; then
+    [ "$n" = 1 ] && grep -qxF "$BOOT_LINE" "$orig" && return 0
+    if [ "$n" = 0 ]; then cat "$orig" > "$tmp"; else grep -vF "$WATCH" "$orig" > "$tmp"; fi
+    [ -s "$tmp" ] && [ "$(tail -c 1 "$tmp" | wc -l | tr -d ' ')" = 0 ] && echo >> "$tmp"
+    printf '%s\n' "$BOOT_LINE" >> "$tmp"
+  else
+    [ "$n" = 0 ] && return 0
+    grep -vF "$WATCH" "$orig" > "$tmp"
+  fi
+  if [ -e "$f" ]; then
+    boot_attrs "$f"; blabel=$(label_of "$f")
+  else
+    BMODE=600; BOWNER=0:0; blabel=
+  fi
+  chmod "$BMODE" "$tmp" 2>/dev/null
+  chown "$BOWNER" "$tmp" 2>/dev/null
+  [ -n "$blabel" ] && chcon "$blabel" "$tmp" 2>/dev/null
+  if ! mv -f "$tmp" "$f"; then
+    rm -f "$tmp"; log "error autostart: cannot write $BOOTF"; return 1
+  fi
+  boot_verify "$1"
+}
+
+# Our line is there once (on) or gone (off), and every other line is what it was.
+boot_verify() {
+  cat "$f" > "$W/boot.after" 2>/dev/null
+  grep -vF "$WATCH" "$orig" > "$W/boot.o1"
+  grep -vF "$WATCH" "$W/boot.after" > "$W/boot.o2"
+  ok=1
+  cmp -s "$W/boot.o1" "$W/boot.o2" || { ok=0; log "error autostart: other lines in $BOOTF changed during the edit"; }
+  n=$(grep -cF "$WATCH" "$W/boot.after")
+  if [ "$1" = on ]; then
+    [ "$n" = 1 ] && grep -qxF "$BOOT_LINE" "$W/boot.after" || { ok=0; log "error autostart: line missing from $BOOTF after writing"; }
+  else
+    [ "$n" = 0 ] || { ok=0; log "error autostart: line still in $BOOTF after removing"; }
+  fi
+  [ $ok = 1 ]
+}
+
+# AUTOSTART=on|off in the config wins; empty follows the last "autostart" command.
+autostart_wanted() {
+  case $AUTOSTART in
+    on) return 0 ;;
+    off) return 1 ;;
+  esac
+  [ -e "$WANTF" ]
+}
+
+# Puts the boot line back if autostart is wanted and someone removed it.
+heal_boot() {
+  autostart_wanted || return 0
+  [ "$(autostart_state)" = on ] && return 0
+  boot_edit on && log "autostart line was missing from $BOOTF, added again"
+}
+
+# ---- commands ----
+cmd_start() {
+  pid=$(watch_pid)
+  if [ -n "$pid" ]; then
+    heal_boot
+    log "start: already running (pid $pid)"
+    say "running (pid $pid)"
+    return 0
+  fi
+  WHY=
+  if ! install_run; then log "error start: $WHY"; say "start failed: $WHY"; return 1; fi
+  heal_boot
+  if command -v setsid > /dev/null 2>&1; then
+    setsid "$SH" "$R$WATCH" < /dev/null > /dev/null 2>&1 &
+  else
+    "$SH" "$R$WATCH" < /dev/null > /dev/null 2>&1 &
+  fi
+  n=0
+  while [ $n -lt 50 ]; do
+    pid=$(watch_pid)
+    [ -n "$pid" ] && break
+    n=$((n + 1)); sleep 0.2
+  done
+  if [ -z "$pid" ]; then log "error start: the watcher did not come up"; say "start failed: the watcher did not come up"; return 1; fi
+  say "running (pid $pid)"
+}
+
+cmd_stop() {
+  pid=$(cat "$WLOCK/pid" 2>/dev/null)
+  if watcher_alive "$pid"; then
+    kill -TERM "$pid" 2>/dev/null
+    n=0
+    while watcher_alive "$pid"; do
+      n=$((n + 1))
+      if [ $n -gt $((STOP_WAIT * 5)) ]; then
+        kill -KILL "$pid" 2>/dev/null; log "stop: watcher pid $pid killed"; break
+      fi
+      sleep 0.2
+    done
+    log "stop: watcher pid $pid ended"
+  else
+    log "stop: not running"
+  fi
+  rm -rf "$WLOCK" "$WPIDF" "$R$RUN/watch.state"
+  say "stopped"
+}
+
+cmd_autostart() {
+  case $1 in
+    on|off) ;;
+    *) say "autostart failed: use autostart on or autostart off"; return 2 ;;
+  esac
+  WHY=
+  if [ "$1" = on ] && ! install_run; then log "error autostart: $WHY"; say "autostart failed: $WHY"; return 1; fi
+  if [ "$1" = on ]; then : > "$WANTF"; else rm -f "$WANTF"; fi
+  if ! boot_edit "$1"; then say "autostart $1 failed, see the log"; return 1; fi
+  log "autostart $1"
+  say "autostart $1"
+}
+
+# Never touches DEST.
+cmd_uninstall() {
+  if ! lock_snap; then say "uninstall: a snapshot or restore is in progress, try again"; return 3; fi
+  cmd_stop
+  rm -f "$WANTF"
+  boot_edit off || { unlock_snap; say "uninstall failed: could not remove the line in $BOOTF"; return 1; }
+  log "uninstall: removing $RUN, backups in $DEST kept"
+  rm -rf "$R$RUN"
+  say "uninstalled: removed $RUN and the boot line. Backups in $DEST are kept"
+}

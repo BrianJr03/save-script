@@ -1,0 +1,451 @@
+"""The watcher (savescript_watch.sh) and start, stop, autostart, uninstall."""
+import os
+import re
+import subprocess
+import sys
+import time
+
+import pytest
+
+from harness import RUN, SHELL
+
+PKG = "com.example.fake"
+PID = "5001"
+BOOT = "/data/boot_start.sh"
+OUR_LINE = f"sh {RUN}/savescript_watch.sh >/dev/null 2>&1 & # savescript"
+AYN_LINE = "sh /data/local/tmp/dropcache_body.sh plus > /dev/null 2>&1 &"
+LINUX_PROC = sys.platform.startswith("linux") and os.path.isdir("/proc/self")
+
+
+def conf(device, settle=0, interval=0, extra=""):
+    device.conf(f"""DEST=/sdcard/SaveBackups
+SETTLE={settle}
+INTERVAL={interval}
+ENABLED=fake
+EMU_fake="{PKG}|/sdcard/Fake/saves|-"
+{extra}""")
+
+
+def backups(device, reason=None):
+    rx = r" backup fake snap=\S+ .* reason=" + (reason or r"\w+") + "$"
+    return [line for line in device.log_lines() if re.search(rx, line)]
+
+
+def start(device):
+    r = device.run("start")
+    assert r.returncode == 0, r.stdout + r.stderr + device.log()
+    pid = device.watch_pid()
+    assert pid and device.status()["state"] == f"running (pid {pid})"
+    return pid
+
+
+def watching(device):
+    assert device.wait_log(r"watch: watching fake"), device.log()
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def open_app(device, adj=0):
+    device.running(PKG, PID)
+    device.adj(PID, adj)
+
+
+# ---- open and close ----
+
+def test_close_by_adj_snapshots_after_settle(saves):
+    conf(saves, settle=1)
+    open_app(saves, adj=100)
+    start(saves)
+    watching(saves)
+    assert saves.wait_log(r" open fake$")
+    saves.adj(PID, 199)
+    time.sleep(0.5)
+    assert not saves.wait_log(r" closed fake$", timeout=0)
+    t = time.time()
+    saves.adj(PID, 200)
+    assert saves.wait_log(r" closed fake$")
+    assert saves.wait_log(r"reason=close$"), saves.log()
+    snap = saves.snaps("fake")[0]
+    fields, _ = saves.meta("fake", snap)
+    assert fields["reason"] == "close"
+    assert int(fields["time"]) >= int(t) + 1
+
+
+def test_process_gone_counts_as_closed(saves):
+    conf(saves)
+    open_app(saves)
+    start(saves)
+    assert saves.wait_log(r" open fake$")
+    saves.gone(PKG)
+    assert saves.wait_log(r"reason=close$"), saves.log()
+    time.sleep(0.5)
+    assert len(backups(saves)) == 1
+
+
+def test_open_at_start_is_not_a_close(saves):
+    conf(saves)
+    start(saves)
+    watching(saves)
+    time.sleep(0.5)
+    assert not backups(saves) and not saves.wait_log(r" (open|closed) fake$", timeout=0)
+
+
+def test_interval_snapshots_while_open(saves):
+    conf(saves, interval=1)
+    open_app(saves)
+    start(saves)
+    assert saves.wait_log(r" open fake$")
+    assert saves.wait_log(r"reason=interval$"), saves.log()
+    time.sleep(1.1)
+    saves.put("/data/media/0/Fake/saves/game one.srm", "more")
+    assert saves.wait_log(r"reason=interval$", count=2), saves.log()
+    assert not backups(saves, "close")
+
+
+def test_no_snapshot_while_restoring(saves):
+    conf(saves)
+    saves.put(f"{RUN}/restoring.fake", "777\n")
+    os.makedirs(saves.dev("/proc/777"))
+    open_app(saves)
+    start(saves)
+    watching(saves)
+    time.sleep(0.5)
+    saves.gone(PKG)
+    time.sleep(0.8)
+    assert not saves.wait_log(r" (open|closed) fake$", timeout=0)
+    assert not backups(saves) and saves.snaps("fake") == []
+    # The restore ends with the emulator closed: no close snapshot afterwards either.
+    os.remove(saves.dev(f"{RUN}/restoring.fake"))
+    time.sleep(0.8)
+    assert not backups(saves)
+
+
+def test_stale_restore_marker_is_ignored(saves):
+    conf(saves)
+    saves.put(f"{RUN}/restoring.fake", "778\n")
+    open_app(saves)
+    start(saves)
+    assert saves.wait_log(r" open fake$")
+
+
+def test_close_waits_for_a_busy_lock(saves):
+    conf(saves)
+    open_app(saves)
+    start(saves)
+    assert saves.wait_log(r" open fake$")
+    lock = saves.dev(RUN + "/snap.lock")
+    os.makedirs(lock)
+    with open(lock + "/pid", "w") as f:
+        f.write("4242\n")
+    os.makedirs(saves.dev("/proc/4242"))
+    saves.gone(PKG)
+    assert saves.wait_log(r" closed fake$")
+    time.sleep(0.6)
+    assert not backups(saves)
+    os.rmdir(saves.dev("/proc/4242"))
+    assert saves.wait_log(r"reason=close$"), saves.log()
+
+
+def test_config_reread_only_when_changed(saves):
+    conf(saves, extra="ENABLED=nothing\n")
+    open_app(saves)
+    start(saves)
+    assert saves.wait_log(r"watch: watching nothing")
+    time.sleep(0.5)
+    assert len(saves.wait_log(r"watch config ", timeout=0)) == 1
+    assert not saves.wait_log(r" open fake$", timeout=0)
+    time.sleep(1.1)
+    conf(saves)
+    assert saves.wait_log(r"watch config ", count=2)
+    assert saves.wait_log(r" open fake$")
+    time.sleep(0.5)
+    assert len(saves.wait_log(r"watch config ", timeout=0)) == 2
+
+
+# ---- boot ----
+
+def test_waits_for_boot_completed(saves):
+    conf(saves)
+    saves.prop("sys.boot_completed", "0")
+    start(saves)
+    assert saves.wait_log(r"watch: started")
+    time.sleep(1.5)
+    assert not saves.wait_log(r"watch: watching", timeout=0)
+    saves.prop("sys.boot_completed", "1")
+    watching(saves)
+
+
+def test_waits_for_internal_storage(saves):
+    conf(saves)
+    os.rmdir(saves.dev("/data/media/0/Android"))
+    start(saves)
+    time.sleep(1.5)
+    assert not saves.wait_log(r"watch: watching", timeout=0)
+    os.makedirs(saves.dev("/data/media/0/Android"))
+    watching(saves)
+
+
+def test_boot_wait_times_out(saves):
+    conf(saves)
+    saves.prop("sys.boot_completed", "0")
+    saves.extra_env["SB_BOOT_WAIT"] = "1"
+    start(saves)
+    assert saves.wait_log(r"watch: boot not ready after 1s, watching anyway")
+    watching(saves)
+
+
+def test_boot_line_runs_the_installed_copy(saves):
+    """What /data/boot_start.sh does at boot: run the copy, no ctl start involved."""
+    conf(saves)
+    assert saves.run("autostart", "on").returncode == 0
+    open_app(saves)
+    p = subprocess.Popen([SHELL, saves.dev(f"{RUN}/savescript_watch.sh")], env=saves.env(),
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        assert saves.wait_log(r" open fake$")
+        saves.gone(PKG)
+        assert saves.wait_log(r"reason=close$"), saves.log()
+        # The config and status are the folder's, not the copies.
+        assert saves.status()["state"] == f"running (pid {p.pid})"
+    finally:
+        p.terminate()
+        p.wait(timeout=10)
+
+
+# ---- single instance, stop, status ----
+
+def test_single_instance(saves):
+    conf(saves)
+    pid = start(saves)
+    assert start(saves) == pid
+    assert saves.wait_log(rf"start: already running \(pid {pid}\)")
+    r = subprocess.run([SHELL, saves.dev(f"{RUN}/savescript_watch.sh")], env=saves.env(),
+                       capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0
+    assert saves.wait_log(rf"watch: already running \(pid {pid}\)")
+    assert saves.watch_pid() == pid and alive(pid)
+
+
+def test_stale_lock_with_dead_pid(saves):
+    conf(saves)
+    lock = saves.dev(RUN + "/watch.lock")
+    os.makedirs(lock)
+    with open(lock + "/pid", "w") as f:
+        f.write("999999\n")
+    saves.put("/proc/999999/cmdline", f"sh {RUN}/savescript_watch.sh")
+    pid = start(saves)
+    assert pid != 999999
+    assert saves.wait_log(r"watch: stale lock \(pid 999999\) removed")
+
+
+def test_watch_match_never_matches_a_now_run(saves):
+    """A live pid whose command line is a one-shot ctl run is not the watcher."""
+    conf(saves)
+    me = os.getpid()
+    lock = saves.dev(RUN + "/watch.lock")
+    os.makedirs(lock)
+    with open(lock + "/pid", "w") as f:
+        f.write(f"{me}\n")
+    saves.put(f"/proc/{me}/cmdline", f"sh\0{saves.here}/savescript_ctl.sh\0now\0fake\0close\0")
+    pid = start(saves)
+    assert pid != me
+    assert saves.wait_log(rf"watch: stale lock \(pid {me}\) removed")
+
+
+@pytest.mark.skipif(not LINUX_PROC, reason="needs a real /proc")
+def test_real_cmdlines(saves):
+    """On Linux: the watcher's real command line matches, a snapshot it runs does not."""
+    conf(saves)
+    out = os.path.join(saves.tmp, "cmdlines")
+    real_tar = subprocess.run(["sh", "-c", "command -v tar"], capture_output=True, text=True).stdout.strip()
+    saves.shim("tar", f'tr "\\000" " " < /proc/$PPID/cmdline >> "{out}"; echo >> "{out}"\nexec "{real_tar}" "$@"\n')
+    open_app(saves)
+    pid = start(saves)
+    assert "savescript_watch" in open(f"/proc/{pid}/cmdline").read()
+    assert saves.wait_log(r" open fake$")
+    saves.gone(PKG)
+    assert saves.wait_log(r"reason=close$"), saves.log()
+    lines = [line for line in saves.read(out).splitlines() if "now fake close" in line]
+    assert lines and all("savescript_watch" not in line for line in lines), lines
+
+
+def test_stop_cleans_up(saves):
+    conf(saves)
+    pid = start(saves)
+    watching(saves)
+    r = saves.run("stop")
+    assert r.returncode == 0
+    assert not alive(pid) or not os.path.exists(saves.dev(f"/proc/{pid}"))
+    for name in ("watch.lock", "watch.pid", "watch.state"):
+        assert not os.path.exists(saves.dev(f"{RUN}/{name}")), name
+    assert saves.status()["state"] == "stopped"
+    assert saves.wait_log(r" stopped$") and saves.wait_log(rf"stop: watcher pid {pid} ended")
+
+
+def test_stop_when_not_running(saves):
+    r = saves.run("stop")
+    assert r.returncode == 0
+    assert saves.status()["state"] == "stopped"
+    assert saves.log_lines()[-1].endswith("stop: not running")
+
+
+def test_status_while_running(saves):
+    conf(saves)
+    open_app(saves)
+    pid = start(saves)
+    st = saves.status()
+    assert st["state"] == f"running (pid {pid})" and st["autostart"] is False
+    assert saves.wait_log(r" open fake$")
+    saves.gone(PKG)
+    assert saves.wait_log(r"reason=close$")
+    time.sleep(0.3)
+    st = saves.status()
+    assert st["state"] == f"running (pid {pid})" and "reason=close" in st["tail"]
+    saves.run("stop")
+    assert saves.status()["state"] == "stopped"
+
+
+def test_start_without_watch_file_fails(saves):
+    os.remove(os.path.join(saves.here, "savescript_watch.sh"))
+    r = saves.run("start")
+    assert r.returncode == 1
+    assert saves.status()["state"].startswith("start failed: savescript_watch.sh is missing")
+    assert saves.watch_pid() is None
+
+
+def test_now_rejects_bad_reason(saves):
+    r = saves.run("now", "fake", "bogus")
+    assert r.returncode == 2 and saves.snaps("fake") == []
+
+
+# ---- autostart ----
+
+AYN_FILE = f"#!/system/bin/sh\n\n{AYN_LINE}\n\n# keep me\necho other\n"
+
+
+def test_autostart_on_off_keeps_other_lines(saves):
+    saves.put(BOOT, AYN_FILE)
+    assert saves.run("autostart", "on").returncode == 0
+    assert saves.boot_file() == AYN_FILE + OUR_LINE + "\n"
+    assert saves.status()["autostart"] is True and saves.status()["state"] == "autostart on"
+    assert saves.run("autostart", "on").returncode == 0
+    assert saves.boot_file().count(OUR_LINE) == 1
+    assert saves.run("autostart", "off").returncode == 0
+    assert saves.boot_file() == AYN_FILE
+    assert saves.status()["autostart"] is False
+    assert "error" not in saves.log()
+
+
+def test_autostart_on_without_trailing_newline(saves):
+    saves.put(BOOT, AYN_LINE)
+    saves.run("autostart", "on")
+    assert saves.boot_file() == f"{AYN_LINE}\n{OUR_LINE}\n"
+
+
+def test_autostart_in_missing_file(saves):
+    assert saves.run("autostart", "off").returncode == 0
+    assert not os.path.exists(saves.dev(BOOT))
+    assert saves.run("autostart", "on").returncode == 0
+    assert saves.boot_file() == OUR_LINE + "\n"
+    calls = saves.shim_calls()
+    assert any(c.startswith("chmod 600 ") for c in calls) and any(c.startswith("chown 0:0 ") for c in calls)
+    assert saves.run("autostart", "off").returncode == 0
+    assert os.path.exists(saves.dev(BOOT)) and saves.boot_file() == ""
+
+
+def test_autostart_keeps_mode_owner_and_label(saves):
+    host = saves.put(BOOT, AYN_LINE + "\n")
+    os.chmod(host, 0o600)
+    label = "u:object_r:system_data_root_file:s0"
+    saves.labels({BOOT: label})
+    saves.run("autostart", "on")
+    calls = saves.shim_calls()
+    tmp = [c for c in calls if c.startswith("chcon ")]
+    assert tmp and tmp[0].startswith(f"chcon {label} ") and ".boot_start.sh.savescript." in tmp[0]
+    assert any(c.startswith("chmod 600 ") for c in calls)
+    assert any(re.match(rf"chown {os.getuid()}:\d+ ", c) for c in calls)
+    assert not [n for n in os.listdir(saves.dev("/data")) if n.startswith(".boot_start")]
+
+
+def test_our_line_survives_aynramscript_remove(saves):
+    saves.put(BOOT, AYN_LINE + "\n")
+    saves.run("autostart", "on")
+    host = saves.dev(BOOT)
+    # AynRamScript's remove_boot_line and add_boot_line, as it runs them.
+    script = (f'grep -v dropcache_body "{host}" > "{host}.tmp"; cat "{host}.tmp" > "{host}"; rm -f "{host}.tmp"\n'
+              f'echo "{AYN_LINE}" >> "{host}"\n')
+    subprocess.run([SHELL, "-c", script], check=True)
+    assert saves.boot_file() == f"{OUR_LINE}\n{AYN_LINE}\n"
+    assert "dropcache_body" not in OUR_LINE
+    saves.run("autostart", "off")
+    assert saves.boot_file() == AYN_LINE + "\n"
+
+
+def test_start_heals_a_missing_line(saves):
+    conf(saves)
+    saves.put(BOOT, AYN_LINE + "\n")
+    saves.run("autostart", "on")
+    saves.put(BOOT, AYN_LINE + "\n")
+    start(saves)
+    assert saves.boot_file() == f"{AYN_LINE}\n{OUR_LINE}\n"
+    assert saves.wait_log(r"autostart line was missing from /data/boot_start.sh, added again")
+    assert saves.status()["autostart"] is True
+
+
+def test_start_heals_with_autostart_on_in_conf(saves):
+    conf(saves, extra="AUTOSTART=on\n")
+    start(saves)
+    assert saves.boot_file() == OUR_LINE + "\n"
+
+
+def test_start_does_not_heal_when_conf_says_off(saves):
+    conf(saves, extra="AUTOSTART=off\n")
+    saves.put(BOOT, AYN_LINE + "\n")
+    saves.run("autostart", "on")
+    saves.put(BOOT, AYN_LINE + "\n")
+    start(saves)
+    assert saves.boot_file() == AYN_LINE + "\n"
+
+
+def test_start_without_autostart_leaves_boot_file(saves):
+    conf(saves)
+    start(saves)
+    assert not os.path.exists(saves.dev(BOOT))
+
+
+# ---- uninstall ----
+
+def test_uninstall_keeps_backups(saves):
+    conf(saves)
+    saves.run("now")
+    snaps = saves.snaps("fake")
+    assert len(snaps) == 1
+    saves.put(BOOT, AYN_LINE + "\n")
+    saves.run("autostart", "on")
+    pid = start(saves)
+    r = saves.run("uninstall")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not os.path.exists(saves.dev(RUN))
+    assert saves.boot_file() == AYN_LINE + "\n"
+    assert saves.snaps("fake") == snaps
+    assert os.path.exists(saves.dev(f"/data/media/0/SaveBackups/fake/{snaps[0]}.tar.gz"))
+    assert saves.status()["state"].startswith("uninstalled:")
+    time.sleep(0.3)
+    assert not alive(pid) or not os.path.exists(saves.dev(f"/proc/{pid}"))
+
+
+def test_uninstall_refuses_during_a_snapshot(saves):
+    lock = saves.dev(RUN + "/snap.lock")
+    os.makedirs(lock)
+    with open(lock + "/pid", "w") as f:
+        f.write("4242\n")
+    os.makedirs(saves.dev("/proc/4242"))
+    r = saves.run("uninstall")
+    assert r.returncode == 3 and "in progress" in saves.status()["state"]
+    assert os.path.isdir(saves.dev(RUN))

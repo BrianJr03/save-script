@@ -1,0 +1,186 @@
+#!/system/bin/sh
+# savescript_watch.sh - SaveScript's background watcher. "savescript_ctl.sh start" copies
+# it to /data/local/tmp/savescript and starts it; with autostart on, /data/boot_start.sh
+# starts it at boot. ThorSM finds it by "savescript_watch" in its command line.
+#
+# Every few seconds it checks each enabled emulator: open while its process has an
+# oom_score_adj below CLOSE_ADJ (in the foreground or visible), closed when the adj is
+# CLOSE_ADJ or more or the process is gone. SETTLE seconds after a close it runs
+# "savescript_ctl.sh now <emu> close"; while an emulator stays open it runs
+# "now <emu> interval" every INTERVAL minutes. An emulator being restored is left alone.
+#
+# Test knobs (unset on the device): SB_ROOT, SB_WATCH_POLL (seconds between checks),
+# SB_WATCH_MAX (stop after this many checks), SB_BOOT_WAIT (seconds), SB_INTERVAL_UNIT
+# (seconds in an INTERVAL minute), SB_FAKE_PROC=1 (write our command line under SB_ROOT).
+
+RUN=/data/local/tmp/savescript
+RUND=${SB_ROOT:-}$RUN
+POLL=${SB_WATCH_POLL:-5}
+MAX_CHECKS=${SB_WATCH_MAX:-0}
+BOOT_WAIT=${SB_BOOT_WAIT:-300}
+UNIT=${SB_INTERVAL_UNIT:-60}
+
+SAVESCRIPT_LIB=1
+. "$RUND/savescript_ctl.sh" || exit 1
+. "$RUND/savescript_service.sh" || exit 1
+unset SAVESCRIPT_LIB
+WS=$RUND/watch.state
+OWNS_LOCK=0
+CONF_KEY=
+W=$RUND/watch.work.$$
+TMPDIR=$W; export TMPDIR
+
+if [ "${SB_FAKE_PROC:-0}" = 1 ]; then
+  mkdir -p "$R$PROC/$$" && printf 'sh %s\n' "$0" > "$R$PROC/$$/cmdline"
+fi
+
+# The folder "start" ran from, once internal storage is up, else our own copies.
+pick_here() {
+  h=$(cat "$HOMEF" 2>/dev/null)
+  if [ -n "$h" ] && [ -r "$h/savescript_ctl.sh" ]; then set_here "$h"; else set_here "$RUND"; fi
+}
+
+# Reloads the config when the folder, the file, its mtime or its size changed.
+reload_conf() {
+  pick_here
+  pick_conf
+  m=$(stat -c %Y "$CONFF" 2>/dev/null || stat -f %m "$CONFF" 2>/dev/null)
+  key="$CONFF $m $(wc -c < "$CONFF" 2>/dev/null)"
+  [ "$key" = "$CONF_KEY" ] && return 0
+  CONF_KEY=$key
+  load_conf
+  log "watch config ${CONFF:-(none)}"
+}
+
+# True when the storage DEST is on is mounted.
+storage_ready() {
+  case $DEST in
+    /sdcard|/sdcard/*|/storage/emulated/*|/storage/self/*) [ -d "$R/sdcard/Android" ] ;;
+    /storage/*/*) u=${DEST#/storage/}; [ -d "$R/storage/${u%%/*}" ] ;;
+    *) return 0 ;;
+  esac
+}
+
+# Waits until "$1" succeeds, up to BOOT_WAIT seconds. $2 names it for the log.
+wait_for() {
+  t0=$(date +%s)
+  until $1; do
+    if [ $(($(date +%s) - t0)) -ge "$BOOT_WAIT" ]; then
+      log "watch: $2 not ready after ${BOOT_WAIT}s, watching anyway"
+      return 1
+    fi
+    sleep 1
+  done
+}
+
+boot_done() { [ "$(getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; }
+storage_up() { reload_conf; storage_ready; }
+
+# True when package $1 has a process with oom_score_adj below CLOSE_ADJ.
+app_open() {
+  for p in $(pidof "$1" 2>/dev/null); do
+    adj=$(cat "$R$PROC/$p/oom_score_adj" 2>/dev/null)
+    case $adj in ''|-|*[!0-9-]*) continue ;; esac
+    [ "$adj" -lt "$CLOSE_ADJ" ] && return 0
+  done
+  return 1
+}
+
+# True while a live restore of emu $1 holds its marker.
+restoring() {
+  mk=$R$RUN/restoring.$1
+  [ -e "$mk" ] || return 1
+  rp=$(cat "$mk" 2>/dev/null)
+  case $rp in ''|*[!0-9]*) return 0 ;; esac
+  [ -d "$R$PROC/$rp" ]
+}
+
+# Runs "now <emu> <reason>". Fails (try again later) when storage is not mounted or
+# another snapshot or restore holds the lock.
+snap() {
+  storage_ready || return 1
+  SAVESCRIPT_WATCHER=$$ "$SH" "$HERE/savescript_ctl.sh" now "$1" "$2" < /dev/null > /dev/null 2>&1
+  [ $? != 3 ]
+}
+
+# State per emu in $WS: <emu>.open holds the time of the last open snapshot (or of the
+# open), <emu>.closed the time it closed while its close snapshot is pending.
+check_emu() {
+  e=$1; s=$WS/$e
+  emu_spec "$e" || return 0
+  if restoring "$e"; then rm -f "$s.open" "$s.closed"; return 0; fi
+  now_s=$(date +%s)
+  if app_open "$PKG"; then
+    rm -f "$s.closed"
+    if [ ! -f "$s.open" ]; then echo "$now_s" > "$s.open"; log "open $e"; return 0; fi
+    [ "$INTERVAL" -gt 0 ] || return 0
+    last=$(cat "$s.open" 2>/dev/null); case $last in ''|*[!0-9]*) last=$now_s ;; esac
+    [ $((now_s - last)) -ge $((INTERVAL * UNIT)) ] || return 0
+    snap "$e" interval && echo "$now_s" > "$s.open"
+  else
+    if [ -f "$s.open" ]; then rm -f "$s.open"; echo "$now_s" > "$s.closed"; log "closed $e"; fi
+    [ -f "$s.closed" ] || return 0
+    t=$(cat "$s.closed" 2>/dev/null); case $t in ''|*[!0-9]*) t=0 ;; esac
+    [ $((now_s - t)) -ge "$SETTLE" ] || return 0
+    snap "$e" close && rm -f "$s.closed"
+  fi
+}
+
+check_all() {
+  reload_conf
+  enabled_emus > "$WS/emus"
+  while IFS= read -r em; do check_emu "$em"; done < "$WS/emus"
+  trim_log
+}
+
+watch_lock() {
+  if ! mkdir "$WLOCK" 2>/dev/null; then
+    other=$(cat "$WLOCK/pid" 2>/dev/null)
+    if watcher_alive "$other" && [ "$other" != $$ ]; then
+      log "watch: already running (pid $other)"; return 1
+    fi
+    log "watch: stale lock (pid ${other:-none}) removed"
+    rm -rf "$WLOCK"
+    mkdir "$WLOCK" 2>/dev/null || return 1
+  fi
+  echo $$ > "$WLOCK/pid"; echo $$ > "$WPIDF"; OWNS_LOCK=1
+}
+
+watch_cleanup() {
+  if [ $OWNS_LOCK = 1 ] && [ "$(cat "$WLOCK/pid" 2>/dev/null)" = $$ ]; then
+    rm -rf "$WLOCK" "$WPIDF" "$WS"
+  fi
+  rm -rf "$W"
+  [ "${SB_FAKE_PROC:-0}" = 1 ] && rm -rf "$R$PROC/$$"
+  return 0
+}
+
+watch_end() {
+  trap - EXIT INT TERM HUP
+  if [ $OWNS_LOCK = 1 ]; then log "stopped"; say "stopped"; fi
+  watch_cleanup
+  exit 0
+}
+
+main_watch() {
+  mkdir -p "$RUND" 2>/dev/null
+  trap watch_end EXIT INT TERM HUP
+  watch_lock || { trap - EXIT; watch_cleanup; exit 0; }
+  rm -rf "$WS" "$W"; mkdir -p "$WS" "$W"
+  log "watch: started (pid $$)"
+  wait_for boot_done "boot"
+  wait_for storage_up "storage for $DEST"
+  log "watch: watching $(enabled_emus | tr '\n' ' ')"
+  say "running (pid $$)"
+  i=0
+  while :; do
+    check_all
+    i=$((i + 1))
+    [ "$MAX_CHECKS" -gt 0 ] && [ $i -ge "$MAX_CHECKS" ] && break
+    sleep "$POLL" &
+    wait $!
+  done
+  watch_end
+}
+
+main_watch

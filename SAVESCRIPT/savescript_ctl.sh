@@ -2,13 +2,17 @@
 # savescript_ctl.sh - versioned snapshots of emulator saves. The launchers in this folder
 # call this file; ThorSM calls it as: sh '<folder>/savescript_ctl.sh' <command> [args]
 #
-#   now [emu|all]      snapshot the enabled emulators (or one) if their saves changed
+#   now [emu|all] [reason]
+#                      snapshot the enabled emulators (or one) if their saves changed;
+#                      reason is manual (default), close or interval (the watcher's)
 #   list [emu]         write savescript_list.txt: one SNAP line per snapshot
 #   report             write savescript_report.txt: config, tools, paths, last log lines
 #   restore <emu> <id> put a snapshot back (savescript_restore.sh)
 #   prune [emu|all]    apply KEEP, KEEP_DAILY and the pre-restore rule (savescript_restore.sh)
-#   start | stop | autostart on|off | uninstall
-#                      not in this version yet
+#   start              start the background watcher (savescript_watch.sh)
+#   stop               stop it
+#   autostart on|off   add or remove its line in /data/boot_start.sh
+#   uninstall          stop, autostart off, remove /data/local/tmp/savescript (backups stay)
 #
 # Every command rewrites savescript_status.txt in this folder.
 #
@@ -21,21 +25,29 @@
 
 VERSION=0.1.0
 
-case $0 in */*) HERE=${0%/*} ;; *) HERE=. ;; esac
 R=${SB_ROOT:-}
 RUN=/data/local/tmp/savescript
 BOOTF=/data/boot_start.sh
 PROC=/proc
 LOG=$R$RUN/savescript_log.txt
 LOCKD=$R$RUN/snap.lock
-STATUS=$HERE/savescript_status.txt
-LISTF=$HERE/savescript_list.txt
-REPORT=$HERE/savescript_report.txt
-CONF=$HERE/savescript.conf
-CONF_EXAMPLE=$HERE/savescript.conf.example
-RESOLVER=$HERE/savescript_resolve.sh
-RESTORE_LIB=$HERE/savescript_restore.sh
-BOOT_MARK=$RUN/
+# The folder with the launchers, config and status file. The watcher sets it again.
+set_here() {
+  HERE=$1
+  STATUS=$HERE/savescript_status.txt
+  LISTF=$HERE/savescript_list.txt
+  REPORT=$HERE/savescript_report.txt
+  CONF=$HERE/savescript.conf
+  CONF_EXAMPLE=$HERE/savescript.conf.example
+  RESOLVER=$HERE/savescript_resolve.sh
+  RESTORE_LIB=$HERE/savescript_restore.sh
+  SERVICE_LIB=$HERE/savescript_service.sh
+}
+case $0 in */*) set_here "${0%/*}" ;; *) set_here . ;; esac
+# The watcher's file and its boot line. ThorSM matches both by "savescript_watch".
+WATCH=$RUN/savescript_watch.sh
+BOOT_LINE="sh $WATCH >/dev/null 2>&1 & # savescript"
+SH=${SB_SH:-sh}
 LOG_KEEP=3000
 TAB=$(printf '\t')
 W=
@@ -51,14 +63,17 @@ PRE_KEEP_DAYS=30
 log() { echo "$(date '+%m-%d %H:%M:%S') $*" >> "$LOG" 2>/dev/null; }
 
 autostart_state() {
-  if grep -qF "$BOOT_MARK" "$R$BOOTF" 2>/dev/null; then echo on; else echo off; fi
+  if grep -qF "$WATCH" "$R$BOOTF" 2>/dev/null; then echo on; else echo off; fi
 }
 
-# Rewrites the status file. $1 is the one line that says what just happened.
+# Rewrites the status file. $1 is the one line that says what just happened. A snapshot
+# the watcher started keeps the watcher's "running (pid N)" line.
 say() {
+  sline=$1
+  case $SAVESCRIPT_WATCHER in ''|*[!0-9]*) ;; *) sline="running (pid $SAVESCRIPT_WATCHER)" ;; esac
   {
     echo "SAVESCRIPT"
-    echo "$(date '+%Y-%m-%d %H:%M:%S')  $1"
+    echo "$(date '+%Y-%m-%d %H:%M:%S')  $sline"
     echo "autostart: $(autostart_state)"
     echo
     echo "This file is rewritten every time one of the files in this folder is run."
@@ -115,6 +130,8 @@ load_conf() {
   INTERVAL=$(conf_int INTERVAL 30)
   SETTLE=$(conf_int SETTLE 5)
   ENABLED=$(conf_get ENABLED)
+  CLOSE_ADJ=$(conf_int CLOSE_ADJ 200)
+  AUTOSTART=$(conf_get AUTOSTART)
 }
 
 # Every emulator id that has an EMU_ line.
@@ -471,8 +488,20 @@ installed_version() {
   dumpsys package "$1" 2>/dev/null | sed -n 's/.*versionName=\([^ ]*\).*/\1/p' | head -n 1 | tr -d '\r'
 }
 
+# SELinux label of $1, or nothing.
+label_of() {
+  l=$(ls -Zd "$1" 2>/dev/null | awk '{ print $1 }')
+  case $l in *:*:*) ;; *) l=$(stat -c %C "$1" 2>/dev/null) ;; esac
+  case $l in *:*:*) ;; *) l= ;; esac
+  case $l in *[!A-Za-z0-9_:,.-]*) l= ;; esac
+  echo "$l"
+}
+
 # ---- commands ----
+# -> 0 done, 1 something failed, 2 bad arguments, 3 another snapshot or restore holds the lock.
 cmd_now() {
+  why=${2:-manual}
+  case $why in manual|close|interval) ;; *) say "now failed: '$why' is not a reason"; return 2 ;; esac
   case $1 in
     ''|all) enabled_emus > "$W/emus" ;;
     *)
@@ -480,10 +509,10 @@ cmd_now() {
       echo "$1" > "$W/emus" ;;
   esac
   if [ ! -s "$W/emus" ]; then say "now: no emulators configured"; return 1; fi
-  if ! lock_snap; then say "now: another snapshot is in progress"; return 1; fi
+  if ! lock_snap; then say "now: another snapshot is in progress"; return 3; fi
   done_n=0; skip_n=0; miss_n=0; bad_n=0; err_n=0
   while IFS= read -r e; do
-    snap_emu "$e" manual
+    snap_emu "$e" "$why"
     case $RESULT in
       backup) done_n=$((done_n + 1)); have_restore_lib && prune_emu "$e" quiet ;;
       skip) skip_n=$((skip_n + 1)) ;;
@@ -571,18 +600,19 @@ cmd_report() {
   say "report written to $REPORT"
 }
 
-# Commands that later versions add. They must not do anything yet.
-cmd_later() {
-  log "$1 not yet available"
-  say "$1: not yet available in this version"
-  return 2
-}
-
 # savescript_restore.sh (restore and prune) next to this file, sourced once.
 have_restore_lib() {
   [ "$RESTORE_LOADED" = 1 ] && return 0
   [ -r "$RESTORE_LIB" ] || return 1
   . "$RESTORE_LIB" && RESTORE_LOADED=1
+}
+
+# savescript_service.sh (start, stop, autostart, uninstall) next to this file.
+need_service_lib() {
+  if [ -r "$SERVICE_LIB" ] && . "$SERVICE_LIB"; then return 0; fi
+  log "error $1 needs savescript_service.sh"
+  say "$1 failed: savescript_service.sh is missing from $HERE"
+  return 1
 }
 
 need_restore_lib() {
@@ -609,17 +639,19 @@ main() {
   trap 'exit 1' INT TERM HUP
   load_conf
   case $1 in
-    now) detect_tools; cmd_now "$2" ;;
     list) cmd_list "$2" ;;
     report) detect_tools; cmd_report ;;
     restore) detect_tools; need_restore_lib restore && cmd_restore "$2" "$3" ;;
     prune) need_restore_lib prune && cmd_prune "$2" ;;
-    start|stop|autostart|uninstall) cmd_later "$1" ;;
-    *) echo "usage: savescript_ctl.sh now [emu|all] | list [emu] | report | restore <emu> <id> | prune [emu|all]"; return 2 ;;
+    now) detect_tools; cmd_now "$2" "$3" ;;
+    start|stop|uninstall) detect_tools; need_service_lib "$1" && "cmd_$1" ;;
+    autostart) detect_tools; need_service_lib autostart && cmd_autostart "$2" ;;
+    *) echo "usage: savescript_ctl.sh now [emu|all] [reason] | list [emu] | report | restore <emu> <id> | prune [emu|all] | start | stop | autostart on|off | uninstall"; return 2 ;;
   esac
   rc=$?
   trim_log
   return $rc
 }
 
-main "$@"
+# The watcher sources this file with SAVESCRIPT_LIB=1 for its functions only.
+[ "${SAVESCRIPT_LIB:-0}" = 1 ] || main "$@"
