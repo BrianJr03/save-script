@@ -1,0 +1,359 @@
+# savescript_restore.sh - restore and prune for SaveScript. savescript_ctl.sh sources
+# this file; it uses the ctl's helpers and variables (R, RUN, DEST, W, TAB, log, say,
+# emu_spec, resolve_emu, snap_emu, lock_snap, ...). POSIX sh (mksh, dash).
+#
+# Snapshots live on shared storage, where any app with storage access can change them,
+# so a restore trusts nothing in the archive: every member must sit under one of the
+# emulator's configured save (or state) folders, links and special files are refused,
+# and owners, modes and labels are copied from the folders on the device, never taken
+# from the archive.
+
+# ---- prune ----
+
+# A snapshot id that prune may delete: YYYY-MM-DD_HHMMSS with an optional -prerestore.
+snap_id_ok() {
+  case $1 in
+    [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9]) return 0 ;;
+    [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9]-prerestore) return 0 ;;
+  esac
+  return 1
+}
+
+# Value of field $2 in .meta file $1 (the part before the manifest).
+meta_field() {
+  sed -n "1,/^manifest:\$/s/^$2=//p" "$1" 2>/dev/null | head -n 1 | tr -d '\r'
+}
+
+# Applies KEEP, KEEP_DAILY and the pre-restore rule to emulator $1. -> PRUNED
+# $2 = quiet: no log line when nothing was removed.
+# Keeps: the newest snapshot always; the KEEP latest; the newest of each day for the
+# last KEEP_DAILY days; every -prerestore snapshot younger than PRE_KEEP_DAYS days.
+prune_emu() {
+  PRUNED=0
+  pd=$R$DEST/$1
+  [ -d "$pd" ] || return 0
+  ls "$pd" 2>/dev/null | grep '\.meta$' | LC_ALL=C sort > "$W/pmetas"
+  : > "$W/pcand"
+  while IFS= read -r m; do
+    pid_=${m%.meta}
+    snap_id_ok "$pid_" || continue
+    t=$(meta_field "$pd/$m" time)
+    case $t in ''|*[!0-9]*) t=0 ;; esac
+    case $pid_ in *-prerestore) pre=1 ;; *) pre=0 ;; esac
+    printf '%s\t%s\t%s\n' "$pid_" "$t" "$pre" >> "$W/pcand"
+  done < "$W/pmetas"
+  awk -F '\t' -v now="$(date +%s)" -v keep="$KEEP" -v daily="$KEEP_DAILY" -v pdays="$PRE_KEEP_DAYS" '
+    BEGIN { n = 0 }
+    { id[n] = $1; t[n] = $2; pre[n] = $3; n++ }
+    END {
+      if (n == 0) exit
+      k[n - 1] = 1; top = 0
+      for (i = 0; i < n; i++) if (t[i] >= t[top]) top = i
+      k[top] = 1; c = 0
+      for (i = n - 1; i >= 0; i--) {
+        if (pre[i]) { if (now - t[i] < pdays * 86400) k[i] = 1; continue }
+        if (c < keep) k[i] = 1
+        c++
+        day = substr(id[i], 1, 10)
+        if (now - t[i] < daily * 86400 && !(day in seen)) { seen[day] = 1; k[i] = 1 }
+      }
+      for (i = 0; i < n; i++) if (!k[i]) print id[i]
+    }' "$W/pcand" > "$W/pdel"
+  while IFS= read -r pid_; do
+    snap_id_ok "$pid_" || continue
+    rm -rf "$pd/$pid_.tar.gz" "$pd/$pid_" && rm -f "$pd/$pid_.meta" && PRUNED=$((PRUNED + 1))
+  done < "$W/pdel"
+  [ "$2" = quiet ] && [ $PRUNED = 0 ] && return 0
+  log "prune $1 removed=$PRUNED"
+}
+
+cmd_prune() {
+  case $1 in
+    ''|all) ls "$R$DEST" 2>/dev/null | LC_ALL=C sort > "$W/pemus" ;;
+    *)
+      if ! valid_id "$1"; then say "prune failed: '$1' is not a valid emulator id"; return 2; fi
+      echo "$1" > "$W/pemus" ;;
+  esac
+  if ! lock_snap; then say "prune: a snapshot or restore is in progress"; return 1; fi
+  total=0
+  while IFS= read -r e; do
+    valid_id "$e" && [ -d "$R$DEST/$e" ] || continue
+    prune_emu "$e"
+    total=$((total + PRUNED))
+  done < "$W/pemus"
+  unlock_snap
+  say "prune: removed $total snapshots"
+}
+
+# ---- restore: checks ----
+
+# The folders a restore of emulator $1 may write to -> $W/roots (relative to the root).
+# $2 = 1 adds the state folders.
+restore_roots() {
+  resolve_emu "$1" || return 1
+  : > "$W/roots.all"
+  while IFS="$TAB" read -r kind st p; do
+    [ "$st" = error ] && continue
+    [ "$kind" = states ] && [ "$2" != 1 ] && continue
+    printf '%s\n' "${p#/}" >> "$W/roots.all"
+  done < "$W/resolved"
+  LC_ALL=C sort -u "$W/roots.all" > "$W/roots"
+  [ -s "$W/roots" ]
+}
+
+# Member names in $1 (one per line): each must be relative, without '.' or '..'
+# parts, and under a root. -> 0 all fine, else WHY names the first bad one.
+check_names() {
+  WHY=$(awk 'NR == FNR { r[++n] = $0; next }
+    {
+      p = $0; sub(/\/+$/, "", p)
+      if (p == "") next
+      bad = (p ~ /^\//) || (p ~ /(^|\/)\.\.?(\/|$)/)
+      if (!bad) { ok = 0; for (i = 1; i <= n; i++) if (p == r[i] || index(p, r[i] "/") == 1) ok = 1; bad = !ok }
+      if (bad) { print "member outside the save folders: " $0; exit }
+    }' "$W/roots" "$1")
+  [ -z "$WHY" ]
+}
+
+# tar -tv lines in $1: only plain files and folders.
+check_types() {
+  WHY=$(awk '{ c = substr($0, 1, 1)
+    if ((c != "-" && c != "d") || index($0, " -> ") || index($0, " link to ")) { print "link or special file: " $0; exit } }' "$1")
+  [ -z "$WHY" ]
+}
+
+# The tree in $1: only plain files with one link, and folders; everything under a root
+# (folders above a root are allowed and skipped). -> $W/inroot, parents first.
+check_tree() {
+  odd=$(cd "$1" && find . ! -type f ! -type d | head -n 1)
+  [ -z "$odd" ] || { WHY="link or special file: $odd"; return 1; }
+  odd=$(cd "$1" && find . -type f -links +1 | head -n 1)
+  [ -z "$odd" ] || { WHY="hard link: $odd"; return 1; }
+  ( cd "$1" && find . ) | sed 's|^\./||; /^\.$/d' > "$W/tree"
+  WHY=$(awk -v out="$W/inroot" 'NR == FNR { r[++n] = $0; next }
+    {
+      for (i = 1; i <= n; i++) if ($0 == r[i] || index($0, r[i] "/") == 1) { print > out; next }
+      for (i = 1; i <= n; i++) if (index(r[i], $0 "/") == 1) next
+      print "outside the save folders: " $0; exit
+    }' "$W/roots" "$W/tree")
+  [ -z "$WHY" ] && [ -s "$W/inroot" ] || { WHY=${WHY:-the snapshot is empty}; return 1; }
+}
+
+# Unpacks snapshot $2 (format $3) of folder $1 into a private folder and checks it.
+# -> SRC (the checked tree). 1 = unsafe (WHY says why), 2 = could not read it.
+stage_snapshot() {
+  if [ "$3" = dir ]; then
+    SRC=$1/$2
+    check_tree "$SRC" || return 1
+    return 0
+  fi
+  [ "$HAS_TAR" = 1 ] && [ "$HAS_GZIP" = 1 ] || { WHY="tar or gzip is missing"; return 2; }
+  gzip -dc "$1/$2.tar.gz" > "$W/snap.tar" 2>/dev/null || { WHY="cannot unpack $2"; return 2; }
+  tar -tf "$W/snap.tar" > "$W/names" 2>/dev/null || { WHY="cannot read $2"; return 2; }
+  tar -tvf "$W/snap.tar" > "$W/vnames" 2>/dev/null || { WHY="cannot read $2"; return 2; }
+  check_types "$W/vnames" || return 1
+  check_names "$W/names" || return 1
+  SRC=$R$RUN/stage.$$
+  rm -rf "$SRC"; mkdir -p "$SRC" || { WHY="cannot write $RUN"; return 2; }
+  tar $TAR_XOPTS -xf "$W/snap.tar" -C "$SRC" > /dev/null 2>&1 || { WHY="cannot unpack $2"; return 2; }
+  rm -f "$W/snap.tar"
+  check_tree "$SRC"
+}
+
+# The nearest folder above $1 that exists now (relative to the root).
+existing_parent() {
+  q=$1
+  while :; do
+    case $q in */*) q=${q%/*} ;; *) echo .; return ;; esac
+    [ -d "$R/$q" ] && { echo "$q"; return; }
+  done
+}
+
+# What the copy will do -> $W/plan, lines "<f|d>\t<new 0|1>\t<ref folder>\t<path>".
+# Refuses links on the way to any target, and a file where a folder is (or back).
+plan_restore() {
+  while IFS= read -r r; do
+    q=$r
+    while [ -n "$q" ]; do
+      [ -L "$R/$q" ] && { WHY="/$q is a link"; return 1; }
+      case $q in */*) q=${q%/*} ;; *) q= ;; esac
+    done
+  done < "$W/roots"
+  : > "$W/plan"
+  while IFS= read -r p; do
+    t=$R/$p
+    [ -L "$t" ] && { WHY="/$p is a link"; return 1; }
+    if [ -d "$SRC/$p" ]; then
+      if [ -e "$t" ]; then
+        [ -d "$t" ] || { WHY="/$p is not a folder"; return 1; }
+        continue
+      fi
+      printf 'd\t1\t%s\t%s\n' "$(existing_parent "$p")" "$p" >> "$W/plan"
+    else
+      new=1
+      if [ -e "$t" ]; then
+        [ -f "$t" ] || { WHY="/$p is not a file"; return 1; }
+        new=0
+      fi
+      printf 'f\t%s\t%s\t%s\n' $new "$(existing_parent "$p")" "$p" >> "$W/plan"
+    fi
+  done < "$W/inroot"
+}
+
+apply_restore() {
+  RESTORED=0
+  while IFS="$TAB" read -r ty new ref p; do
+    if [ "$ty" = d ]; then
+      mkdir "$R/$p" 2>/dev/null || [ -d "$R/$p" ] || return 1
+    else
+      cp "$SRC/$p" "$R/$p" 2>/dev/null || return 1
+      RESTORED=$((RESTORED + 1))
+    fi
+  done < "$W/plan"
+}
+
+# ---- restore: owners, modes, labels ----
+
+# File system type of device path $1, from the longest matching mount point.
+fs_type() {
+  awk -v p="$1" '{ m = $2
+      if (m == "/" || p == m || index(p, m "/") == 1) if (length(m) > best) { best = length(m); t = $3 } }
+    END { print t }' "$R$PROC/mounts" 2>/dev/null
+}
+
+# SELinux label of $1, or nothing.
+label_of() {
+  l=$(ls -Zd "$1" 2>/dev/null | awk '{ print $1 }')
+  case $l in *:*:*) ;; *) l=$(stat -c %C "$1" 2>/dev/null) ;; esac
+  case $l in *:*:*) ;; *) l= ;; esac
+  case $l in *[!A-Za-z0-9_:,.-]*) l= ;; esac
+  echo "$l"
+}
+
+# Owner, modes and label of folder $1 (relative) -> REF_OWNER, REF_DMODE, REF_FMODE,
+# REF_LABEL, REF_SKIP=1 on file systems without owners (exFAT, FAT, FUSE).
+ref_attrs() {
+  ref=$1
+  REF_SKIP=0; REF_OWNER=; REF_DMODE=; REF_FMODE=; REF_LABEL=
+  case $(fs_type "/$1") in
+    vfat|exfat|sdfat|texfat|msdos|fuse|fuseblk|sdcardfs) REF_SKIP=1; return ;;
+  esac
+  case $STAT_KIND in
+    c) set -- $(stat -c '%u %g %a' "$R/$1" 2>/dev/null) ;;
+    f) set -- $(stat -f '%u %g %Lp' "$R/$1" 2>/dev/null) ;;
+    *) set -- ;;
+  esac
+  [ $# = 3 ] || { REF_SKIP=1; return; }
+  REF_OWNER=$1:$2; REF_DMODE=$3
+  m=$3
+  while [ ${#m} -lt 3 ]; do m=0$m; done
+  m=${m#"${m%???}"}
+  u=${m%??}; g=${m#?}; g=${g%?}; o=${m#??}
+  REF_FMODE=$((u & 6))$((g & 6))$((o & 6))
+  REF_LABEL=$(label_of "$R/$ref")
+}
+
+# New files and folders get the owner, mode and label of the folder they went into;
+# replaced files get its owner and label. -> logs "owner <emu> fixed=<n> ...".
+fix_owners() {
+  fixed=0; skipped=0; lastref=; used=none
+  if command -v chcon > /dev/null 2>&1; then tool=chcon
+  elif command -v restorecon > /dev/null 2>&1; then tool=restorecon
+  else tool=none; fi
+  while IFS="$TAB" read -r ty new ref p; do
+    [ "$ref" = "$lastref" ] || { ref_attrs "$ref"; lastref=$ref; }
+    t=$R/$p
+    if [ "$REF_SKIP" = 1 ] || ! chown "$REF_OWNER" "$t" 2>/dev/null; then
+      skipped=$((skipped + 1)); continue
+    fi
+    if [ "$new" = 1 ]; then
+      if [ "$ty" = d ]; then chmod "$REF_DMODE" "$t"; else chmod "$REF_FMODE" "$t"; fi
+    fi
+    case $tool in
+      chcon) [ -n "$REF_LABEL" ] && chcon "$REF_LABEL" "$t" 2>/dev/null && used=chcon ;;
+      restorecon) restorecon "$t" 2>/dev/null && used=restorecon ;;
+    esac
+    fixed=$((fixed + 1))
+  done < "$W/plan"
+  log "owner $1 fixed=$fixed skipped=$skipped label=$used"
+}
+
+# ---- restore ----
+
+# Force-stops package $1 and waits up to STOP_WAIT seconds for it to end.
+stop_package() {
+  am force-stop "$1" > /dev/null 2>&1
+  n=0
+  while [ -n "$(pidof "$1" 2>/dev/null)" ]; do
+    n=$((n + 1))
+    [ $n -gt "$STOP_WAIT" ] && return 1
+    sleep 1
+  done
+  return 0
+}
+
+rfail() {
+  log "error $remu $1"
+  say "restore failed: $1"
+  return 1
+}
+
+# Order: check and unpack the snapshot privately, force-stop, wait, pre-restore
+# snapshot, check the targets, copy, fix owners and labels.
+restore_emu() {
+  remu=$1; sid=$2
+  rd=$R$DEST/$remu; meta=$rd/$sid.meta
+  [ -f "$meta" ] || { rfail "no snapshot $sid"; return 1; }
+  emu_spec "$remu" || { rfail "no usable EMU_$remu line"; return 1; }
+  rpkg=$PKG
+  fmt=$(meta_field "$meta" format)
+  sstates=$(meta_field "$meta" states); [ "$sstates" = 1 ] || sstates=0
+  sver=$(meta_field "$meta" version)
+  case $fmt in
+    tgz) [ -f "$rd/$sid.tar.gz" ] ;;
+    dir) [ -d "$rd/$sid" ] ;;
+    *) false ;;
+  esac || { rfail "snapshot $sid has no archive"; return 1; }
+  restore_roots "$remu" "$sstates" || { rfail "no save folders configured"; return 1; }
+
+  stage_snapshot "$rd" "$sid" "$fmt"
+  case $? in
+    0) ;;
+    1) log "error $remu unsafe snapshot"; say "restore failed: unsafe snapshot, nothing changed ($WHY)"; return 1 ;;
+    *) rfail "$WHY, nothing changed"; return 1 ;;
+  esac
+
+  stop_package "$rpkg" || { rfail "$rpkg did not stop, nothing changed"; return 1; }
+
+  SNAP_FORCE=1; SNAP_SUFFIX=-prerestore; SNAP_STATES=$sstates
+  snap_emu "$remu" prerestore
+  case $RESULT in
+    backup) pre=$SNAP_ID ;;
+    missing) pre=none ;;
+    *) rfail "pre-restore snapshot failed, nothing changed"; return 1 ;;
+  esac
+
+  plan_restore || { rfail "unsafe target: $WHY, nothing changed"; return 1; }
+  apply_restore || { rfail "copy failed after $RESTORED files; pre-restore snapshot $pre has the files from before"; return 1; }
+  fix_owners "$remu"
+
+  warn=none
+  [ "$sstates" = 1 ] && [ "$sver" != "$(installed_version "$rpkg")" ] && warn=version
+  log "restore $remu snap=$sid pre=$pre warn=$warn"
+  say "restore: $remu $sid put back ($RESTORED files), pre-restore snapshot $pre"
+}
+
+cmd_restore() {
+  if ! valid_id "$1" || ! valid_id "$2"; then
+    say "restore failed: give an emulator id and a snapshot id"; return 2
+  fi
+  if ! lock_snap; then say "restore: a snapshot or restore is in progress"; return 1; fi
+  MARKER=$R$RUN/restoring.$1
+  echo $$ > "$MARKER"
+  restore_emu "$1" "$2"
+  rrc=$?
+  rm -f "$MARKER"; MARKER=
+  [ -n "$SRC" ] && [ "$SRC" = "$R$RUN/stage.$$" ] && rm -rf "$SRC"
+  unlock_snap
+  return $rrc
+}

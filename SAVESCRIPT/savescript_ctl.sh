@@ -5,7 +5,9 @@
 #   now [emu|all]      snapshot the enabled emulators (or one) if their saves changed
 #   list [emu]         write savescript_list.txt: one SNAP line per snapshot
 #   report             write savescript_report.txt: config, tools, paths, last log lines
-#   start | stop | restore <emu> <id> | prune | autostart on|off | uninstall
+#   restore <emu> <id> put a snapshot back (savescript_restore.sh)
+#   prune [emu|all]    apply KEEP, KEEP_DAILY and the pre-restore rule (savescript_restore.sh)
+#   start | stop | autostart on|off | uninstall
 #                      not in this version yet
 #
 # Every command rewrites savescript_status.txt in this folder.
@@ -32,10 +34,18 @@ REPORT=$HERE/savescript_report.txt
 CONF=$HERE/savescript.conf
 CONF_EXAMPLE=$HERE/savescript.conf.example
 RESOLVER=$HERE/savescript_resolve.sh
+RESTORE_LIB=$HERE/savescript_restore.sh
 BOOT_MARK=$RUN/
 LOG_KEEP=3000
 TAB=$(printf '\t')
 W=
+MARKER=
+SNAP_FORCE=0
+SNAP_SUFFIX=
+SNAP_STATES=
+RESTORE_LOADED=0
+STOP_WAIT=${SB_STOP_WAIT:-10}
+PRE_KEEP_DAYS=30
 
 # ---- log and status ----
 log() { echo "$(date '+%m-%d %H:%M:%S') $*" >> "$LOG" 2>/dev/null; }
@@ -140,12 +150,14 @@ detect_tools() {
   T=$R$RUN/probe.$$
   rm -rf "$T"; mkdir -p "$T/d" 2>/dev/null
   echo probe > "$T/d/probe"
-  HAS_TAR=0; TAR_OPTS=; HAS_GZIP=0; HASH=; HASH_LEN=0; HASH_SKIP=0; STAT_KIND=
+  HAS_TAR=0; TAR_OPTS=; TAR_XOPTS=; HAS_GZIP=0; HASH=; HASH_LEN=0; HASH_SKIP=0; STAT_KIND=
   if tar -cf "$T/p.tar" -C "$T" d > /dev/null 2>&1; then
     HAS_TAR=1
     for o in --numeric-owner --selinux; do
       tar $TAR_OPTS $o -cf "$T/p.tar" -C "$T" d > /dev/null 2>&1 && TAR_OPTS="$TAR_OPTS $o"
     done
+    mkdir -p "$T/x"
+    tar --no-same-owner -xf "$T/p.tar" -C "$T/x" > /dev/null 2>&1 && TAR_XOPTS=--no-same-owner
   fi
   gzip -c "$T/d/probe" > "$T/p.gz" 2>/dev/null && [ -s "$T/p.gz" ] && HAS_GZIP=1
   for h in md5sum sha1sum; do
@@ -164,7 +176,7 @@ detect_tools() {
 }
 
 tools_line() {
-  echo "tar=$HAS_TAR opts=${TAR_OPTS# } gzip=$HAS_GZIP hash=${HASH:-none} stat=${STAT_KIND:-none} format=$FMT"
+  echo "tar=$HAS_TAR opts=${TAR_OPTS# } xopts=${TAR_XOPTS:--} gzip=$HAS_GZIP hash=${HASH:-none} stat=${STAT_KIND:-none} format=$FMT"
 }
 
 # ---- paths ----
@@ -361,8 +373,18 @@ drop_excluded() {
 
 drop_partial() { rm -rf "$ARC_BASE.tar" "$ARC_BASE.tar.gz" "$ARC_BASE.d"; }
 
-# $1 emu, $2 reason. Sets RESULT to backup|skip|missing|unstable|error.
+# $1 emu, $2 reason. Sets RESULT to backup|skip|missing|unstable|error and SNAP_ID.
+# SNAP_FORCE=1 snapshots even when nothing changed, SNAP_SUFFIX is added to the id,
+# SNAP_STATES overrides STATES. All three are reset afterwards.
 snap_emu() {
+  snap_emu_body "$@"
+  rc=$?
+  SNAP_FORCE=0; SNAP_SUFFIX=; SNAP_STATES=
+  return $rc
+}
+
+snap_emu_body() {
+  states_on=${SNAP_STATES:-$STATES}; SNAP_ID=
   emu=$1; reason=$2; RESULT=error
   if ! resolve_emu "$emu"; then
     log "error $emu no usable EMU_$emu line"; return 1
@@ -371,9 +393,9 @@ snap_emu() {
   while IFS="$TAB" read -r kind st p; do
     case $st in
       error) log "error $emu $p"; continue ;;
-      missing) [ $kind = saves ] || [ "$STATES" = 1 ] && log "missing $emu $p"; continue ;;
+      missing) [ $kind = saves ] || [ "$states_on" = 1 ] && log "missing $emu $p"; continue ;;
     esac
-    [ $kind = states ] && [ "$STATES" != 1 ] && continue
+    [ $kind = states ] && [ "$states_on" != 1 ] && continue
     [ $kind = states ] && has_states=1
     printf '%s\n' "${p#/}" >> "$W/srcs.all"
   done < "$W/resolved"
@@ -391,14 +413,14 @@ snap_emu() {
   while :; do
     build_manifest "$W/m1"
     files=$(wc -l < "$W/m1" | tr -d ' ')
-    if [ "$files" = 0 ]; then log "skip $emu empty"; RESULT=skip; return 0; fi
-    if [ -n "$last" ] && same_file "$W/m1" "$W/last"; then
+    if [ "$files" = 0 ] && [ "$SNAP_FORCE" != 1 ]; then log "skip $emu empty"; RESULT=skip; return 0; fi
+    if [ -n "$last" ] && [ "$SNAP_FORCE" != 1 ] && same_file "$W/m1" "$W/last"; then
       log "skip $emu unchanged"; RESULT=skip; return 0
     fi
     n=0
     while :; do
       set -- $(date '+%s %Y-%m-%d_%H%M%S')
-      now_s=$1; id=$2
+      now_s=$1; id=$2$SNAP_SUFFIX
       [ -e "$dir/$id.meta" ] || [ -e "$dir/$id.tar.gz" ] || [ -e "$dir/$id" ] || break
       n=$((n + 1)); [ $n -gt 3 ] && { log "error $emu no free snapshot id"; return 1; }
       sleep 1
@@ -424,7 +446,7 @@ snap_emu() {
     bytes=$(awk -F '\t' '{ s += $1 } END { print s + 0 }' "$W/m1")
   fi
   changed=$(count_changed "$W/last" "$W/m1")
-  ver=$(dumpsys package "$PKG" 2>/dev/null | sed -n 's/.*versionName=\([^ ]*\).*/\1/p' | head -n 1 | tr -d '\r')
+  ver=$(installed_version "$PKG")
   {
     echo "id=$id"
     echo "emu=$emu"
@@ -441,7 +463,12 @@ snap_emu() {
     cat "$W/m1"
   } > "$dir/.$id.meta.tmp" && mv -f "$dir/.$id.meta.tmp" "$dir/$id.meta"
   log "backup $emu snap=$id files=$files changed=$changed bytes=$bytes reason=$reason"
-  RESULT=backup
+  RESULT=backup; SNAP_ID=$id
+}
+
+# versionName of package $1 from dumpsys, or nothing.
+installed_version() {
+  dumpsys package "$1" 2>/dev/null | sed -n 's/.*versionName=\([^ ]*\).*/\1/p' | head -n 1 | tr -d '\r'
 }
 
 # ---- commands ----
@@ -458,7 +485,7 @@ cmd_now() {
   while IFS= read -r e; do
     snap_emu "$e" manual
     case $RESULT in
-      backup) done_n=$((done_n + 1)) ;;
+      backup) done_n=$((done_n + 1)); have_restore_lib && prune_emu "$e" quiet ;;
       skip) skip_n=$((skip_n + 1)) ;;
       missing) miss_n=$((miss_n + 1)) ;;
       unstable) bad_n=$((bad_n + 1)) ;;
@@ -551,7 +578,26 @@ cmd_later() {
   return 2
 }
 
-cleanup() { [ -n "$W" ] && rm -rf "$W"; unlock_snap; }
+# savescript_restore.sh (restore and prune) next to this file, sourced once.
+have_restore_lib() {
+  [ "$RESTORE_LOADED" = 1 ] && return 0
+  [ -r "$RESTORE_LIB" ] || return 1
+  . "$RESTORE_LIB" && RESTORE_LOADED=1
+}
+
+need_restore_lib() {
+  have_restore_lib && return 0
+  log "error $1 needs savescript_restore.sh"
+  say "$1 failed: savescript_restore.sh is missing from $HERE"
+  return 1
+}
+
+cleanup() {
+  [ -n "$W" ] && rm -rf "$W"
+  [ -n "$MARKER" ] && rm -f "$MARKER"
+  rm -rf "$R$RUN/stage.$$"
+  unlock_snap
+}
 
 main() {
   mkdir -p "$R$RUN" 2>/dev/null
@@ -566,8 +612,10 @@ main() {
     now) detect_tools; cmd_now "$2" ;;
     list) cmd_list "$2" ;;
     report) detect_tools; cmd_report ;;
-    start|stop|restore|prune|autostart|uninstall) cmd_later "$1" ;;
-    *) echo "usage: savescript_ctl.sh now [emu|all] | list [emu] | report"; return 2 ;;
+    restore) detect_tools; need_restore_lib restore && cmd_restore "$2" "$3" ;;
+    prune) need_restore_lib prune && cmd_prune "$2" ;;
+    start|stop|autostart|uninstall) cmd_later "$1" ;;
+    *) echo "usage: savescript_ctl.sh now [emu|all] | list [emu] | report | restore <emu> <id> | prune [emu|all]"; return 2 ;;
   esac
   rc=$?
   trim_log

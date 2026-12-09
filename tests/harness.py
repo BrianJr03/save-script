@@ -19,14 +19,23 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PACKAGE = os.path.join(ROOT, "SAVESCRIPT")
 RUN = "/data/local/tmp/savescript"
 REAL_TAR = shutil.which("tar")
+REAL_LS = shutil.which("ls")
 
-SHIM_NAMES = ("am", "dumpsys", "pidof", "getprop", "chown", "chcon", "restorecon", "input")
+SHIM_NAMES = ("am", "dumpsys", "pidof", "getprop", "chown", "chmod", "chcon", "restorecon", "input")
 
 # dumpsys prints "versionName=<v>" from $SB_ROOT/../dumpsys/<package>, if that file exists.
 SHIM_BODY = {
     "dumpsys": 'if [ "$1" = package ] && [ -r "$SB_ROOT/../dumpsys/$2" ]; then\n'
                '  echo "    versionName=$(cat "$SB_ROOT/../dumpsys/$2")"\nfi\n',
     "getprop": 'echo "fake-$1"\n',
+    # am force-stop ends the fake process unless a "stubborn" file exists.
+    # With a <name>.linger file the process is still there for one more pidof.
+    "am": 'if [ "$1" = force-stop ] && [ ! -e "$SB_ROOT/../stubborn" ] && [ ! -e "$SB_ROOT/../pids/$2.linger" ]; then\n'
+          '  rm -f "$SB_ROOT/../pids/$2"\nfi\n',
+    # pidof prints the pids in $SB_ROOT/../pids/<name> and logs what it answered.
+    "pidof": 'p="$SB_ROOT/../pids/$1"; out=$(cat "$p" 2>/dev/null)\n'
+             'if [ -e "$p.linger" ]; then rm -f "$p.linger"; [ -e "$SB_ROOT/../stubborn" ] || rm -f "$p"; fi\n'
+             'echo "pidof-> ${out:-none}" >> "$SB_SHIMLOG"\n[ -n "$out" ] && echo "$out"\n',
 }
 
 
@@ -112,10 +121,41 @@ exec "{REAL_TAR}" "$@"
     def no_tar(self):
         self.shim("tar", "exit 127\n")
 
+    def tar_logged(self):
+        """The real tar; the shim line logs every call."""
+        self.shim("tar", f'exec "{REAL_TAR}" "$@"\n')
+
+    def tar_create_fails(self):
+        self.shim("tar", f'case "$*" in *{RUN}/probe.*) exec "{REAL_TAR}" "$@" ;; *" -cf "*|-cf*) exit 2 ;; esac\n'
+                         f'exec "{REAL_TAR}" "$@"\n')
+
+    def running(self, package, pid="4321", stubborn=False, linger=False):
+        os.makedirs(os.path.join(self.tmp, "pids"), exist_ok=True)
+        with open(os.path.join(self.tmp, "pids", package), "w") as f:
+            f.write(pid + "\n")
+        if linger:
+            open(os.path.join(self.tmp, "pids", package + ".linger"), "w").close()
+        if stubborn:
+            open(os.path.join(self.tmp, "stubborn"), "w").close()
+
+    def labels(self, labels):
+        """SELinux labels by device path, answered by an 'ls -Zd' shim (other ls calls are real)."""
+        path = os.path.join(self.tmp, "labels")
+        with open(path, "w") as f:
+            for dev, label in labels.items():
+                f.write(f"{self.dev(dev)}\t{label}\n")
+        self.shim("ls", f'if [ "$1" = -Zd ]; then\n'
+                        f'  awk -F "\\t" -v p="$2" \'$1 == p {{ print $2 " " p; found = 1 }} END {{ exit !found }}\' "{path}"; exit\n'
+                        f'fi\nexec "{REAL_LS}" "$@"\n')
+
+    def mounts(self, text):
+        with open(self.dev("/proc/mounts"), "w") as f:
+            f.write(text)
+
     # ---- running ----
     def env(self):
         # COPYFILE_DISABLE: macOS tar would add ._ AppleDouble files.
-        return dict(os.environ, SB_ROOT=self.root, SB_SHIMLOG=self.shimlog, COPYFILE_DISABLE="1",
+        return dict(os.environ, SB_ROOT=self.root, SB_SHIMLOG=self.shimlog, COPYFILE_DISABLE="1", SB_STOP_WAIT="1",
                     PATH=self.shims + os.pathsep + os.environ["PATH"])
 
     def run(self, *args):
