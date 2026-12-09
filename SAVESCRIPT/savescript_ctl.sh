@@ -296,18 +296,29 @@ resolve_emu() {
   return 0
 }
 
+# find arguments, one per line in $W/walk: the sources in $W/srcs, then
+# "( -path <x> -o ... ) -prune -o" for the patterns in $W/excl, so an excluded folder is
+# never entered and an excluded file never read. The caller adds the test and action
+# (with an explicit -print: find's implicit one would print the pruned paths too).
+walk_args() {
+  cat "$W/srcs" > "$W/walk"
+  [ -s "$W/excl" ] || return 0
+  { echo '('; awk 'NR > 1 { print "-o" } { print "-path"; print }' "$W/excl"; printf '%s\n' ')' -prune -o; } >> "$W/walk"
+}
+
 # ---- manifest: size, mtime, hash, uid, gid, mode, path (tab separated, path last) ----
 # Reads the source list in $W/srcs (paths relative to the root), writes $1.
 build_manifest() {
   out=$1
+  walk_args
   set --
-  while IFS= read -r s; do set -- "$@" "$s"; done < "$W/srcs"
+  while IFS= read -r a; do set -- "$@" "$a"; done < "$W/walk"
   (
     cd "$R/" || exit 1
     case $STAT_KIND in
       c) find "$@" -type f -exec stat -c "%s$TAB%Y$TAB%u$TAB%g$TAB%a$TAB%n" {} + ;;
       f) find "$@" -type f -exec stat -f "%z$TAB%m$TAB%u$TAB%g$TAB%Lp$TAB%N" {} + ;;
-      *) find "$@" -type f | sed "s/^/-$TAB-$TAB-$TAB-$TAB-$TAB/" ;;
+      *) find "$@" -type f -print | sed "s/^/-$TAB-$TAB-$TAB-$TAB-$TAB/" ;;
     esac
   ) > "$W/m.stat" 2>/dev/null
   if [ -n "$HASH" ]; then
@@ -330,7 +341,8 @@ build_manifest() {
 }
 
 # Drops the lines of manifest $1 whose path (or a folder above it) matches a pattern
-# in $W/excl. '*' also matches '/', the same as tar --exclude.
+# in $W/excl. '*' also matches '/', the same as tar --exclude and find -path. The walk
+# already left them out; this keeps the manifest exact wherever a find differs.
 filter_manifest() {
   mf=$1
   set --
@@ -410,25 +422,21 @@ make_archive() {
     gzip -f "$ARC_BASE.tar" > /dev/null 2>&1 || return 1
     [ $rc = 0 ] || return 3
   else
+    # Folders and plain files, parents first, without entering excluded folders. A
+    # file that is gone by now is skipped; the manifest check after the copy sees it.
     rm -rf "$ARC_BASE.d"
-    while IFS= read -r s; do
-      d=${s%/*}; [ "$d" = "$s" ] && d=.
-      mkdir -p "$ARC_BASE.d/$d" && cp -Rp "$R/$s" "$ARC_BASE.d/$d/" || return 1
-    done < "$W/srcs"
-    [ -s "$W/excl" ] && drop_excluded "$ARC_BASE.d"
+    walk_args
+    set --
+    while IFS= read -r a; do set -- "$@" "$a"; done < "$W/walk"
+    ( cd "$R/" && find "$@" -print ) > "$W/copy" 2>/dev/null
+    while IFS= read -r p; do
+      if [ -L "$R/$p" ]; then continue
+      elif [ -d "$R/$p" ]; then mkdir -p "$ARC_BASE.d/$p" || return 1
+      elif [ -f "$R/$p" ]; then cp -p "$R/$p" "$ARC_BASE.d/$p" 2>/dev/null || [ ! -e "$R/$p" ] || return 1
+      fi
+    done < "$W/copy"
   fi
   return 0
-}
-
-# Removes excluded files and folders from the copy in $1.
-drop_excluded() {
-  copy_dir=$1
-  set --
-  while IFS= read -r x; do set -- "$@" "$x"; done < "$W/excl"
-  ( cd "$copy_dir" && find . -depth ) | sed 's|^\./||' > "$W/copied"
-  while IFS= read -r path; do
-    for x; do case $path in $x|$x/*) rm -rf "$copy_dir/$path"; break ;; esac; done
-  done < "$W/copied"
 }
 
 drop_partial() { rm -rf "$ARC_BASE.tar" "$ARC_BASE.tar.gz" "$ARC_BASE.d"; }
