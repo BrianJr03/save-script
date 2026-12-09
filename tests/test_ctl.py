@@ -68,6 +68,36 @@ def test_removed_file_counts_as_change(saves):
     assert m and m.group(3) == "1" and m.group(4) == "1"
 
 
+def test_mtime_only_change_is_unchanged(saves):
+    saves.run("now")
+    for name in ("game one.srm", "sub/game2.srm"):
+        os.utime(saves.dev(f"/data/media/0/Fake/saves/{name}"), (1700000000, 1700000000))
+    saves.run("now")
+    assert len(saves.snaps("fake")) == 1
+    assert saves.log_lines()[-1].endswith("skip fake unchanged")
+
+
+def test_same_size_and_mtime_edit_is_caught_by_hash(saves):
+    saves.run("now")
+    path = saves.dev("/data/media/0/Fake/saves/game one.srm")
+    st = os.stat(path)
+    saves.put("/data/media/0/Fake/saves/game one.srm", "save-9")
+    os.utime(path, (st.st_atime, st.st_mtime))
+    saves.run("now")
+    m = BACKUP_RE.match(saves.log_lines()[-1])
+    assert m and m.group(4) == "1", saves.log_lines()[-1]
+
+
+def test_changed_count_leaves_out_mtime_only(saves):
+    saves.run("now")
+    time.sleep(1.1)
+    os.utime(saves.dev("/data/media/0/Fake/saves/sub/game2.srm"), (1700000000, 1700000000))
+    saves.put("/data/media/0/Fake/saves/game one.srm", "save-1 more")
+    saves.run("now")
+    m = BACKUP_RE.match(saves.log_lines()[-1])
+    assert m and m.group(3) == "2" and m.group(4) == "1", saves.log_lines()[-1]
+
+
 def test_unstable_keeps_previous(saves):
     saves.run("now")
     time.sleep(1.1)

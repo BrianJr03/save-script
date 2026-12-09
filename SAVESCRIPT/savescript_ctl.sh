@@ -353,12 +353,14 @@ build_excludes() {
   done < "$W/globs"
 }
 
-# Files added, changed or removed between manifests $1 (old) and $2 (new).
+# Files added, changed or removed between manifests $1 (old) and $2 (new). A file with a
+# hash is compared without its mtime: the same content written again is not a change.
 count_changed() {
-  awk '
+  awk -F '\t' '
     function p(s,  r, i) { r = s; for (i = 0; i < 6; i++) r = substr(r, index(r, "\t") + 1); return r }
-    NR == FNR { old[p($0)] = $0; next }
-    { k = p($0); if (!(k in old) || old[k] != $0) n++; seen[k] = 1 }
+    function v() { return $1 "\t" ($3 == "-" ? $2 : "") "\t" $3 "\t" $4 "\t" $5 "\t" $6 }
+    NR == FNR { old[p($0)] = v(); next }
+    { k = p($0); if (!(k in old) || old[k] != v()) n++; seen[k] = 1 }
     END { for (k in old) if (!(k in seen)) n++; print n + 0 }' "$1" "$2"
 }
 
@@ -467,7 +469,8 @@ snap_emu_body() {
     build_manifest "$W/m1"
     files=$(wc -l < "$W/m1" | tr -d ' ')
     if [ "$files" = 0 ] && [ "$SNAP_FORCE" != 1 ]; then log "skip $emu empty"; RESULT=skip; return 0; fi
-    if [ -n "$last" ] && [ "$SNAP_FORCE" != 1 ] && same_file "$W/m1" "$W/last"; then
+    changed=$(count_changed "$W/last" "$W/m1")
+    if [ -n "$last" ] && [ "$SNAP_FORCE" != 1 ] && [ "$changed" = 0 ]; then
       log "skip $emu unchanged"; RESULT=skip; return 0
     fi
     n=0
@@ -498,7 +501,6 @@ snap_emu_body() {
     mv -f "$ARC_BASE.d" "$dir/$id" || { drop_partial; log "error $emu cannot write $DEST/$emu"; return 1; }
     bytes=$(awk -F '\t' '{ s += $1 } END { print s + 0 }' "$W/m1")
   fi
-  changed=$(count_changed "$W/last" "$W/m1")
   ver=$(installed_version "$PKG")
   {
     echo "id=$id"

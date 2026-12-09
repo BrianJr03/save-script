@@ -200,6 +200,9 @@ plan_restore() {
   done < "$W/inroot"
 }
 
+# Copies with plain cp (cp -p would also copy the archive's owner and mode), then gives
+# each file the snapshot's modified time, so the next backup does not see a change. Best
+# effort: where a file system refuses it, the hash check still finds nothing changed.
 apply_restore() {
   RESTORED=0
   while IFS="$TAB" read -r ty new ref p; do
@@ -207,6 +210,7 @@ apply_restore() {
       mkdir "$R/$p" 2>/dev/null || [ -d "$R/$p" ] || return 1
     else
       cp "$SRC/$p" "$R/$p" 2>/dev/null || return 1
+      touch -r "$SRC/$p" "$R/$p" 2>/dev/null
       RESTORED=$((RESTORED + 1))
     fi
   done < "$W/plan"
