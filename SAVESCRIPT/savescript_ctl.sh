@@ -1,0 +1,577 @@
+#!/system/bin/sh
+# savescript_ctl.sh - versioned snapshots of emulator saves. The launchers in this folder
+# call this file; ThorSM calls it as: sh '<folder>/savescript_ctl.sh' <command> [args]
+#
+#   now [emu|all]      snapshot the enabled emulators (or one) if their saves changed
+#   list [emu]         write savescript_list.txt: one SNAP line per snapshot
+#   report             write savescript_report.txt: config, tools, paths, last log lines
+#   start | stop | restore <emu> <id> | prune | autostart on|off | uninstall
+#                      not in this version yet
+#
+# Every command rewrites savescript_status.txt in this folder.
+#
+# Paths: saves are read through /data/media/0 (internal storage) or /storage/<uuid> (SD
+# card). Snapshots, status, list and report are written through /sdcard paths, so the
+# media scanner and ThorSM see them. The config is read, never written.
+#
+# SB_ROOT (empty on the device) is put in front of every absolute path, so the tests can
+# run this file against a fake device tree.
+
+VERSION=0.1.0
+
+case $0 in */*) HERE=${0%/*} ;; *) HERE=. ;; esac
+R=${SB_ROOT:-}
+RUN=/data/local/tmp/savescript
+BOOTF=/data/boot_start.sh
+PROC=/proc
+LOG=$R$RUN/savescript_log.txt
+LOCKD=$R$RUN/snap.lock
+STATUS=$HERE/savescript_status.txt
+LISTF=$HERE/savescript_list.txt
+REPORT=$HERE/savescript_report.txt
+CONF=$HERE/savescript.conf
+CONF_EXAMPLE=$HERE/savescript.conf.example
+RESOLVER=$HERE/savescript_resolve.sh
+BOOT_MARK=$RUN/
+LOG_KEEP=3000
+TAB=$(printf '\t')
+W=
+
+# ---- log and status ----
+log() { echo "$(date '+%m-%d %H:%M:%S') $*" >> "$LOG" 2>/dev/null; }
+
+autostart_state() {
+  if grep -qF "$BOOT_MARK" "$R$BOOTF" 2>/dev/null; then echo on; else echo off; fi
+}
+
+# Rewrites the status file. $1 is the one line that says what just happened.
+say() {
+  {
+    echo "SAVESCRIPT"
+    echo "$(date '+%Y-%m-%d %H:%M:%S')  $1"
+    echo "autostart: $(autostart_state)"
+    echo
+    echo "This file is rewritten every time one of the files in this folder is run."
+    echo
+    echo "Last lines of the log:"
+    tail -n 25 "$LOG" 2>/dev/null
+  } > "$STATUS" 2>/dev/null
+  return 0
+}
+
+trim_log() {
+  [ -f "$LOG" ] || return 0
+  [ "$(wc -l < "$LOG")" -gt $((LOG_KEEP * 2)) ] || return 0
+  tail -n "$LOG_KEEP" "$LOG" > "$LOG.tmp" 2>/dev/null && mv -f "$LOG.tmp" "$LOG"
+}
+
+# ---- config (read only) ----
+# savescript.conf next to this file, else the example, else none (defaults).
+pick_conf() {
+  CONFF=
+  if [ -r "$CONF" ]; then CONFF=$CONF; elif [ -r "$CONF_EXAMPLE" ]; then CONFF=$CONF_EXAMPLE; fi
+}
+
+# The value of KEY $1 (the last line wins), without quotes or a trailing comment.
+conf_get() {
+  [ -n "$CONFF" ] || return 0
+  sed -n "s/^[ $TAB]*$1[ $TAB]*=//p" "$CONFF" 2>/dev/null | tail -n 1 | tr -d '\r' |
+    awk -v q="'" '{
+      v = $0; sub(/^[ \t]+/, "", v); c = substr(v, 1, 1)
+      if (c == "\"" || c == q) { v = substr(v, 2); i = index(v, c); if (i) v = substr(v, 1, i - 1) }
+      else { sub(/^#.*/, "", v); sub(/[ \t]+#.*$/, "", v); sub(/[ \t]+$/, "", v) }
+      print v }'
+}
+
+# $1 KEY, $2 default: a whole number, or the default.
+conf_int() {
+  v=$(conf_get "$1")
+  case $v in ''|*[!0-9]*) v=$2 ;; esac
+  echo "$v"
+}
+
+valid_id() {
+  case $1 in ''|*[!A-Za-z0-9._-]*|.|..) return 1 ;; esac
+  return 0
+}
+
+load_conf() {
+  pick_conf
+  DEST=$(conf_get DEST); DEST=${DEST:-/sdcard/SaveBackups}
+  while :; do case $DEST in /?*/) DEST=${DEST%/} ;; *) break ;; esac; done
+  STATES=$(conf_int STATES 0); [ "$STATES" = 1 ] || STATES=0
+  KEEP=$(conf_int KEEP 10)
+  KEEP_DAILY=$(conf_int KEEP_DAILY 7)
+  INTERVAL=$(conf_int INTERVAL 30)
+  SETTLE=$(conf_int SETTLE 5)
+  ENABLED=$(conf_get ENABLED)
+}
+
+# Every emulator id that has an EMU_ line.
+defined_emus() {
+  [ -n "$CONFF" ] || return 0
+  sed -n "s/^[ $TAB]*EMU_\([A-Za-z0-9._-]*\)[ $TAB]*=.*/\1/p" "$CONFF" 2>/dev/null | LC_ALL=C sort -u
+}
+
+# ENABLED (commas or spaces), or every defined emulator when it is empty.
+enabled_emus() {
+  if [ -n "$ENABLED" ]; then
+    echo "$ENABLED" | tr ', ' '\n\n' | while IFS= read -r e; do valid_id "$e" && echo "$e"; done
+  else
+    defined_emus
+  fi
+}
+
+# $1 emu -> PKG, SAVES_SPEC, STATES_SPEC. Fails without a usable EMU_ line.
+emu_spec() {
+  spec=$(conf_get "EMU_$1")
+  [ -n "$spec" ] || return 1
+  PKG=${spec%%"|"*}
+  rest=${spec#*"|"}
+  case $spec in *'|'*) ;; *) rest=- ;; esac
+  SAVES_SPEC=${rest%%"|"*}
+  case $rest in *'|'*) STATES_SPEC=${rest#*"|"} ;; *) STATES_SPEC=- ;; esac
+  case $PKG in ''|*[!A-Za-z0-9._]*) return 1 ;; esac
+  return 0
+}
+
+# ---- tools ----
+detect_tools() {
+  T=$R$RUN/probe.$$
+  rm -rf "$T"; mkdir -p "$T/d" 2>/dev/null
+  echo probe > "$T/d/probe"
+  HAS_TAR=0; TAR_OPTS=; HAS_GZIP=0; HASH=; HASH_LEN=0; HASH_SKIP=0; STAT_KIND=
+  if tar -cf "$T/p.tar" -C "$T" d > /dev/null 2>&1; then
+    HAS_TAR=1
+    for o in --numeric-owner --selinux; do
+      tar $TAR_OPTS $o -cf "$T/p.tar" -C "$T" d > /dev/null 2>&1 && TAR_OPTS="$TAR_OPTS $o"
+    done
+  fi
+  gzip -c "$T/d/probe" > "$T/p.gz" 2>/dev/null && [ -s "$T/p.gz" ] && HAS_GZIP=1
+  for h in md5sum sha1sum; do
+    out=$(cd "$T/d" && $h probe 2>/dev/null)
+    case $out in *probe) ;; *) continue ;; esac
+    sum=${out%% *}
+    [ -n "$sum" ] || continue
+    HASH=$h; HASH_LEN=${#sum}; pre=${out%probe}; HASH_SKIP=${#pre}
+    break
+  done
+  if [ "$(stat -c %s "$T/d/probe" 2>/dev/null)" = 6 ]; then STAT_KIND=c
+  elif [ "$(stat -f %z "$T/d/probe" 2>/dev/null)" = 6 ]; then STAT_KIND=f
+  fi
+  if [ $HAS_TAR = 1 ] && [ $HAS_GZIP = 1 ]; then FMT=tgz; else FMT=dir; fi
+  rm -rf "$T"
+}
+
+tools_line() {
+  echo "tar=$HAS_TAR opts=${TAR_OPTS# } gzip=$HAS_GZIP hash=${HASH:-none} stat=${STAT_KIND:-none} format=$FMT"
+}
+
+# ---- paths ----
+# Internal storage is read through /data/media/0 (not the FUSE view).
+read_path() {
+  p=$1
+  case $p in
+    /sdcard) p=/data/media/0 ;;
+    /sdcard/*) p=/data/media/0/${p#/sdcard/} ;;
+    /storage/emulated/0|/storage/self/primary) p=/data/media/0 ;;
+    /storage/emulated/0/*) p=/data/media/0/${p#/storage/emulated/0/} ;;
+    /storage/self/primary/*) p=/data/media/0/${p#/storage/self/primary/} ;;
+  esac
+  while :; do case $p in /?*/) p=${p%/} ;; *) break ;; esac; done
+  echo "$p"
+}
+
+# $1 kind (saves|states), $2 spec, $3 package -> device paths, one per line, on stdout.
+spec_paths() {
+  case $2 in
+    -|'') return 0 ;;
+    /*) printf '%s\n' "$2" ;;
+    @*)
+      name=${2#@}
+      case $name in ''|*[!A-Za-z0-9_]*) echo "!bad resolver $2"; return 0 ;; esac
+      if [ ! -r "$RESOLVER" ]; then echo "!no savescript_resolve.sh for $2"; return 0; fi
+      ( . "$RESOLVER" > /dev/null 2>&1
+        command -v "sb_res_$name" > /dev/null 2>&1 || { echo "!no resolver $2"; exit 0; }
+        "sb_res_$name" "$3" 2>/dev/null ) | tr -d '\r' ;;
+    *) echo "!bad path $2" ;;
+  esac
+}
+
+# $1 emu -> $W/resolved, lines "<saves|states>\t<ok|missing|error>\t<path or message>".
+resolve_emu() {
+  : > "$W/resolved"
+  if ! emu_spec "$1"; then
+    printf 'error\terror\tno usable EMU_%s line\n' "$1" >> "$W/resolved"
+    return 1
+  fi
+  dest_r=$(read_path "$DEST")
+  for kind in saves states; do
+    if [ $kind = saves ]; then s=$SAVES_SPEC; else s=$STATES_SPEC; fi
+    spec_paths $kind "$s" "$PKG" > "$W/res" 2>/dev/null
+    while IFS= read -r p; do
+      [ -n "$p" ] || continue
+      case $p in
+        '!'*) printf '%s\terror\t%s\n' $kind "${p#!}" >> "$W/resolved"; continue ;;
+        /*) ;;
+        *) printf '%s\terror\tnot absolute: %s\n' $kind "$p" >> "$W/resolved"; continue ;;
+      esac
+      case $p in *'/../'*|*/..|*'/./'*|*/.) printf '%s\terror\tbad path: %s\n' $kind "$p" >> "$W/resolved"; continue ;; esac
+      rp=$(read_path "$p")
+      case $dest_r/ in "$rp"/*) printf '%s\terror\tDEST is inside %s\n' $kind "$p" >> "$W/resolved"; continue ;; esac
+      if [ -e "$R$rp" ]; then st=ok; else st=missing; fi
+      printf '%s\t%s\t%s\n' $kind $st "$rp" >> "$W/resolved"
+    done < "$W/res"
+  done
+  return 0
+}
+
+# ---- manifest: size, mtime, hash, uid, gid, mode, path (tab separated, path last) ----
+# Reads the source list in $W/srcs (paths relative to the root), writes $1.
+build_manifest() {
+  out=$1
+  set --
+  while IFS= read -r s; do set -- "$@" "$s"; done < "$W/srcs"
+  (
+    cd "$R/" || exit 1
+    case $STAT_KIND in
+      c) find "$@" -type f -exec stat -c "%s$TAB%Y$TAB%u$TAB%g$TAB%a$TAB%n" {} + ;;
+      f) find "$@" -type f -exec stat -f "%z$TAB%m$TAB%u$TAB%g$TAB%Lp$TAB%N" {} + ;;
+      *) find "$@" -type f | sed "s/^/-$TAB-$TAB-$TAB-$TAB-$TAB/" ;;
+    esac
+  ) > "$W/m.stat" 2>/dev/null
+  if [ -n "$HASH" ]; then
+    ( cd "$R/" && find "$@" -type f -exec $HASH {} + ) > "$W/m.hash" 2>/dev/null
+  else
+    : > "$W/m.hash"
+  fi
+  awk -v hl="$HASH_LEN" -v hs="$HASH_SKIP" '
+    NR == FNR { h[substr($0, hs + 1)] = substr($0, 1, hl); next }
+    {
+      rest = $0
+      for (i = 0; i < 5; i++) rest = substr(rest, index(rest, "\t") + 1)
+      head = substr($0, 1, length($0) - length(rest) - 1)
+      split(head, f, "\t")
+      x = (rest in h) ? h[rest] : "-"
+      print f[1] "\t" f[2] "\t" x "\t" f[3] "\t" f[4] "\t" f[5] "\t" rest
+    }' "$W/m.hash" "$W/m.stat" | LC_ALL=C sort -u -t "$TAB" -k7 > "$out"
+  [ -s "$W/excl" ] && filter_manifest "$out"
+  return 0
+}
+
+# Drops the lines of manifest $1 whose path (or a folder above it) matches a pattern
+# in $W/excl. '*' also matches '/', the same as tar --exclude.
+filter_manifest() {
+  mf=$1
+  set --
+  while IFS= read -r x; do set -- "$@" "$x"; done < "$W/excl"
+  : > "$mf.keep"
+  while IFS= read -r line; do
+    path=${line##*"$TAB"}
+    drop=0
+    for x; do case $path in $x|$x/*) drop=1; break ;; esac; done
+    [ $drop = 1 ] || printf '%s\n' "$line" >> "$mf.keep"
+  done < "$mf"
+  mv -f "$mf.keep" "$mf"
+}
+
+# EXCLUDE_<emu>: comma separated globs, relative to each source folder. Writes full
+# patterns (relative to the root, like tar member names) to $W/excl.
+build_excludes() {
+  : > "$W/excl"
+  globs=$(conf_get "EXCLUDE_$1")
+  [ -n "$globs" ] || return 0
+  printf '%s\n' "$globs" | tr ',' '\n' | sed "s/^[ $TAB]*//; s/[ $TAB]*$//; s|^/*||; s|/*$||" > "$W/globs"
+  while IFS= read -r g; do
+    case /$g/ in //|*/../*) [ -n "$g" ] && log "error $1 bad exclude $g"; continue ;; esac
+    while IFS= read -r s; do printf '%s/%s\n' "$s" "$g" >> "$W/excl"; done < "$W/srcs"
+  done < "$W/globs"
+}
+
+# Files added, changed or removed between manifests $1 (old) and $2 (new).
+count_changed() {
+  awk '
+    function p(s,  r, i) { r = s; for (i = 0; i < 6; i++) r = substr(r, index(r, "\t") + 1); return r }
+    NR == FNR { old[p($0)] = $0; next }
+    { k = p($0); if (!(k in old) || old[k] != $0) n++; seen[k] = 1 }
+    END { for (k in old) if (!(k in seen)) n++; print n + 0 }' "$1" "$2"
+}
+
+same_file() { cmp -s "$1" "$2"; }
+
+# ---- snapshots ----
+# The newest snapshot id of emu $1, or nothing.
+latest_id() {
+  ls "$R$DEST/$1" 2>/dev/null | grep '\.meta$' | LC_ALL=C sort | tail -n 1 | sed 's/\.meta$//'
+}
+
+# The manifest stored in a .meta file.
+meta_manifest() { sed '1,/^manifest:$/d' "$1" 2>/dev/null; }
+
+lock_snap() {
+  if mkdir "$LOCKD" 2>/dev/null; then echo $$ > "$LOCKD/pid"; return 0; fi
+  read -r other < "$LOCKD/pid" 2>/dev/null
+  case $other in ''|*[!0-9]*) other= ;; esac
+  if [ -n "$other" ] && [ "$other" != $$ ] && [ -d "$R$PROC/$other" ]; then return 1; fi
+  rm -rf "$LOCKD"
+  mkdir "$LOCKD" 2>/dev/null || return 1
+  echo $$ > "$LOCKD/pid"
+}
+
+unlock_snap() {
+  [ -r "$LOCKD/pid" ] && read -r other < "$LOCKD/pid" && [ "$other" = $$ ] && rm -rf "$LOCKD"
+  return 0
+}
+
+# Writes the archive (or folder) for the sources in $W/srcs to $ARC_BASE(.tar.gz|.d).
+# -> 0 done, 1 failed, 3 tar complained but wrote it (a file changed while it read).
+make_archive() {
+  if [ $FMT = tgz ]; then
+    set --
+    while IFS= read -r x; do set -- "$@" "--exclude=$x"; done < "$W/excl"
+    set -- "$@" -cf "$ARC_BASE.tar" -C "$R/"
+    while IFS= read -r s; do set -- "$@" "$s"; done < "$W/srcs"
+    rm -f "$ARC_BASE.tar" "$ARC_BASE.tar.gz"
+    tar $TAR_OPTS "$@" > /dev/null 2>&1
+    rc=$?
+    [ -s "$ARC_BASE.tar" ] || return 1
+    gzip -f "$ARC_BASE.tar" > /dev/null 2>&1 || return 1
+    [ $rc = 0 ] || return 3
+  else
+    rm -rf "$ARC_BASE.d"
+    while IFS= read -r s; do
+      d=${s%/*}; [ "$d" = "$s" ] && d=.
+      mkdir -p "$ARC_BASE.d/$d" && cp -Rp "$R/$s" "$ARC_BASE.d/$d/" || return 1
+    done < "$W/srcs"
+    [ -s "$W/excl" ] && drop_excluded "$ARC_BASE.d"
+  fi
+  return 0
+}
+
+# Removes excluded files and folders from the copy in $1.
+drop_excluded() {
+  copy_dir=$1
+  set --
+  while IFS= read -r x; do set -- "$@" "$x"; done < "$W/excl"
+  ( cd "$copy_dir" && find . -depth ) | sed 's|^\./||' > "$W/copied"
+  while IFS= read -r path; do
+    for x; do case $path in $x|$x/*) rm -rf "$copy_dir/$path"; break ;; esac; done
+  done < "$W/copied"
+}
+
+drop_partial() { rm -rf "$ARC_BASE.tar" "$ARC_BASE.tar.gz" "$ARC_BASE.d"; }
+
+# $1 emu, $2 reason. Sets RESULT to backup|skip|missing|unstable|error.
+snap_emu() {
+  emu=$1; reason=$2; RESULT=error
+  if ! resolve_emu "$emu"; then
+    log "error $emu no usable EMU_$emu line"; return 1
+  fi
+  : > "$W/srcs.all"; has_states=0
+  while IFS="$TAB" read -r kind st p; do
+    case $st in
+      error) log "error $emu $p"; continue ;;
+      missing) [ $kind = saves ] || [ "$STATES" = 1 ] && log "missing $emu $p"; continue ;;
+    esac
+    [ $kind = states ] && [ "$STATES" != 1 ] && continue
+    [ $kind = states ] && has_states=1
+    printf '%s\n' "${p#/}" >> "$W/srcs.all"
+  done < "$W/resolved"
+  LC_ALL=C sort -u "$W/srcs.all" | awk '{ for (i = 1; i <= n; i++) if (index($0, k[i] "/") == 1) next; k[++n] = $0; print }' > "$W/srcs"
+  if [ ! -s "$W/srcs" ]; then RESULT=missing; return 0; fi
+  build_excludes "$emu"
+
+  dir=$R$DEST/$emu
+  if ! mkdir -p "$dir" 2>/dev/null; then log "error $emu cannot write $DEST/$emu"; return 1; fi
+  last=$(latest_id "$emu")
+  : > "$W/last"
+  [ -n "$last" ] && meta_manifest "$dir/$last.meta" > "$W/last"
+
+  tries=0
+  while :; do
+    build_manifest "$W/m1"
+    files=$(wc -l < "$W/m1" | tr -d ' ')
+    if [ "$files" = 0 ]; then log "skip $emu empty"; RESULT=skip; return 0; fi
+    if [ -n "$last" ] && same_file "$W/m1" "$W/last"; then
+      log "skip $emu unchanged"; RESULT=skip; return 0
+    fi
+    n=0
+    while :; do
+      set -- $(date '+%s %Y-%m-%d_%H%M%S')
+      now_s=$1; id=$2
+      [ -e "$dir/$id.meta" ] || [ -e "$dir/$id.tar.gz" ] || [ -e "$dir/$id" ] || break
+      n=$((n + 1)); [ $n -gt 3 ] && { log "error $emu no free snapshot id"; return 1; }
+      sleep 1
+    done
+    ARC_BASE=$dir/.$id.partial
+    make_archive
+    case $? in
+      0) build_manifest "$W/m2"; same_file "$W/m1" "$W/m2" && break ;;
+      3) ;;
+      *) log "error $emu archive failed"; drop_partial; return 1 ;;
+    esac
+    drop_partial
+    tries=$((tries + 1))
+    if [ $tries -ge 2 ]; then log "unstable $emu"; RESULT=unstable; return 0; fi
+    sleep "$SETTLE"
+  done
+
+  if [ $FMT = tgz ]; then
+    mv -f "$ARC_BASE.tar.gz" "$dir/$id.tar.gz" || { drop_partial; log "error $emu cannot write $DEST/$emu"; return 1; }
+    bytes=$(wc -c < "$dir/$id.tar.gz" | tr -d ' ')
+  else
+    mv -f "$ARC_BASE.d" "$dir/$id" || { drop_partial; log "error $emu cannot write $DEST/$emu"; return 1; }
+    bytes=$(awk -F '\t' '{ s += $1 } END { print s + 0 }' "$W/m1")
+  fi
+  changed=$(count_changed "$W/last" "$W/m1")
+  ver=$(dumpsys package "$PKG" 2>/dev/null | sed -n 's/.*versionName=\([^ ]*\).*/\1/p' | head -n 1 | tr -d '\r')
+  {
+    echo "id=$id"
+    echo "emu=$emu"
+    echo "package=$PKG"
+    echo "time=$now_s"
+    echo "bytes=$bytes"
+    echo "files=$files"
+    echo "version=${ver:--}"
+    echo "states=$has_states"
+    echo "format=$FMT"
+    echo "reason=$reason"
+    echo "ctl=$VERSION"
+    echo "manifest:"
+    cat "$W/m1"
+  } > "$dir/.$id.meta.tmp" && mv -f "$dir/.$id.meta.tmp" "$dir/$id.meta"
+  log "backup $emu snap=$id files=$files changed=$changed bytes=$bytes reason=$reason"
+  RESULT=backup
+}
+
+# ---- commands ----
+cmd_now() {
+  case $1 in
+    ''|all) enabled_emus > "$W/emus" ;;
+    *)
+      if ! valid_id "$1"; then say "now failed: '$1' is not a valid emulator id"; return 2; fi
+      echo "$1" > "$W/emus" ;;
+  esac
+  if [ ! -s "$W/emus" ]; then say "now: no emulators configured"; return 1; fi
+  if ! lock_snap; then say "now: another snapshot is in progress"; return 1; fi
+  done_n=0; skip_n=0; miss_n=0; bad_n=0; err_n=0
+  while IFS= read -r e; do
+    snap_emu "$e" manual
+    case $RESULT in
+      backup) done_n=$((done_n + 1)) ;;
+      skip) skip_n=$((skip_n + 1)) ;;
+      missing) miss_n=$((miss_n + 1)) ;;
+      unstable) bad_n=$((bad_n + 1)) ;;
+      *) err_n=$((err_n + 1)) ;;
+    esac
+  done < "$W/emus"
+  unlock_snap
+  say "now: $done_n backed up, $skip_n unchanged, $miss_n missing, $bad_n unstable, $err_n failed"
+  [ $bad_n = 0 ] && [ $err_n = 0 ]
+}
+
+# Prints the SNAP lines of emu $1.
+list_emu() {
+  d=$R$DEST/$1
+  ls "$d" 2>/dev/null | grep '\.meta$' | LC_ALL=C sort > "$W/metas"
+  while IFS= read -r m; do
+    id=${m%.meta}
+    valid_id "$id" || continue
+    [ -f "$d/$id.tar.gz" ] || [ -d "$d/$id" ] || continue
+    awk -v emu="$1" -v id="$id" '
+      /^manifest:$/ { exit }
+      { i = index($0, "="); if (i) v[substr($0, 1, i - 1)] = substr($0, i + 1) }
+      END {
+        t = v["time"]; b = v["bytes"]; f = v["files"]; s = v["states"]; ver = v["version"]
+        if (t !~ /^[0-9]+$/) t = 0; if (b !~ /^[0-9]+$/) b = 0; if (f !~ /^[0-9]+$/) f = 0
+        if (s != "1") s = 0; gsub(/[ \t]/, "_", ver); if (ver == "") ver = "-"
+        print "SNAP " emu " " id " " t " " b " " f " " ver " " s
+      }' "$d/$m"
+  done < "$W/metas"
+}
+
+cmd_list() {
+  if [ -n "$1" ] && ! valid_id "$1"; then say "list failed: '$1' is not a valid emulator id"; return 2; fi
+  if [ -n "$1" ]; then echo "$1" > "$W/dirs"; else ls "$R$DEST" 2>/dev/null | LC_ALL=C sort > "$W/dirs"; fi
+  : > "$W/list"
+  while IFS= read -r e; do
+    valid_id "$e" && [ -d "$R$DEST/$e" ] || continue
+    list_emu "$e" >> "$W/list"
+  done < "$W/dirs"
+  if ! cat "$W/list" > "$LISTF" 2>/dev/null; then say "list failed: cannot write $LISTF"; return 1; fi
+  say "list written to $LISTF (snapshots: $(wc -l < "$W/list" | tr -d ' '))"
+}
+
+cmd_report() {
+  {
+    echo "SAVESCRIPT report, $(date '+%Y-%m-%d %H:%M:%S')"
+    echo
+    echo "== state"
+    echo "version: $VERSION"
+    echo "autostart: $(autostart_state)"
+    echo "config: ${CONFF:-(none, defaults in use)}"
+    echo "DEST=$DEST STATES=$STATES KEEP=$KEEP KEEP_DAILY=$KEEP_DAILY INTERVAL=$INTERVAL SETTLE=$SETTLE"
+    echo "ENABLED=${ENABLED:-(all)}"
+    if [ -d "$R$DEST" ]; then echo "DEST exists"; else echo "DEST does not exist yet"; fi
+    echo
+    echo "== tools"
+    tools_line
+    echo "resolver: $([ -r "$RESOLVER" ] && echo present || echo absent)"
+    echo
+    echo "== device"
+    for prop in ro.product.model ro.build.display.id ro.build.version.release; do
+      echo "$prop=$(getprop $prop 2>/dev/null)"
+    done
+    echo
+    echo "== emulators"
+    enabled_emus > "$W/en"
+    defined_emus > "$W/def"
+    cat "$W/en" "$W/def" | awk '!seen[$0]++' > "$W/all"
+    while IFS= read -r e; do
+      on=no; grep -qxF "$e" "$W/en" && on=yes
+      if emu_spec "$e"; then echo "-- $e (enabled: $on) package=$PKG"; else echo "-- $e (enabled: $on)"; fi
+      resolve_emu "$e"
+      while IFS="$TAB" read -r kind st p; do echo "  $kind $st $p"; done < "$W/resolved"
+      x=$(conf_get "EXCLUDE_$e"); [ -n "$x" ] && echo "  exclude $x"
+    done < "$W/all"
+    echo
+    echo "== config file"
+    if [ -n "$CONFF" ]; then cat "$CONFF"; else echo "(none)"; fi
+    echo
+    echo "== log (last 200 lines)"
+    tail -n 200 "$LOG" 2>/dev/null
+  } > "$REPORT" 2>&1
+  say "report written to $REPORT"
+}
+
+# Commands that later versions add. They must not do anything yet.
+cmd_later() {
+  log "$1 not yet available"
+  say "$1: not yet available in this version"
+  return 2
+}
+
+cleanup() { [ -n "$W" ] && rm -rf "$W"; unlock_snap; }
+
+main() {
+  mkdir -p "$R$RUN" 2>/dev/null
+  W=$R$RUN/work.$$
+  rm -rf "$W"; mkdir -p "$W" || { echo "cannot write $R$RUN"; return 1; }
+  TMPDIR=$W; export TMPDIR
+  : > "$W/excl"
+  trap cleanup EXIT
+  trap 'exit 1' INT TERM HUP
+  load_conf
+  case $1 in
+    now) detect_tools; cmd_now "$2" ;;
+    list) cmd_list "$2" ;;
+    report) detect_tools; cmd_report ;;
+    start|stop|restore|prune|autostart|uninstall) cmd_later "$1" ;;
+    *) echo "usage: savescript_ctl.sh now [emu|all] | list [emu] | report"; return 2 ;;
+  esac
+  rc=$?
+  trim_log
+  return $rc
+}
+
+main "$@"
