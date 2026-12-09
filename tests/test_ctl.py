@@ -263,6 +263,43 @@ def test_tarless_fallback_copies_folder(saves):
     assert len(saves.list_lines()) == 1
 
 
+NO_HASH = "tools: no md5sum or sha1sum, changes are found by size and modified time"
+
+
+def test_without_hash_tools_size_and_mtime_find_changes(saves):
+    saves.no_hash()
+    srm = "/data/media/0/Fake/saves/game one.srm"
+    os.utime(saves.dev(srm), (1765000000, 1765000000))
+    r = saves.run("now")
+    assert r.returncode == 0, saves.log()
+    snap = saves.snaps("fake")[0]
+    fields, manifest = saves.meta("fake", snap)
+    assert fields["files"] == "2" and [row[2] for row in manifest] == ["-", "-"]
+    assert sorted(saves.archive_names("fake", snap)) == [row[-1] for row in manifest]
+    assert BACKUP_RE.match(saves.log_lines()[-1]).group(4) == "2"
+    saves.run("now")
+    assert saves.log_lines()[-1].endswith("skip fake unchanged")
+    # Same content, new modified time: a change without a hash to tell otherwise.
+    os.utime(saves.dev(srm), (1765000100, 1765000100))
+    saves.run("now")
+    m = BACKUP_RE.match(saves.log_lines()[-1])
+    assert m and m.group(3) == "2" and m.group(4) == "1", saves.log_lines()[-1]
+    # New content and size, the mtime set by hand: no sleep needed.
+    saves.put(srm, "save-1 and more", mtime=1765000200)
+    saves.run("now")
+    m = BACKUP_RE.match(saves.log_lines()[-1])
+    assert m and m.group(4) == "1", saves.log_lines()[-1]
+    assert len(saves.snaps("fake")) == 3
+    assert [line for line in saves.log_lines() if line.endswith(NO_HASH)] == [saves.log_lines()[0]]
+    saves.run("report")
+    assert " hash=none " in saves.report()
+
+
+def test_hash_tool_present_logs_nothing_about_it(saves):
+    saves.run("now")
+    assert not [line for line in saves.log_lines() if NO_HASH in line]
+
+
 def test_list_format(saves):
     saves.run("now")
     saves.put("/data/media/0/Other/s.sav", "o")

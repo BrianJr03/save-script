@@ -46,7 +46,7 @@ lines of the log.
 
 | Command | What it does |
 |---|---|
-| `now [emu\|all] [reason]` | Snapshot the enabled emulators (or one). Skips an emulator whose files did not change (a file with the same content counts as unchanged, even if its modified time differs). If files change while they are being copied, it waits `SETTLE` seconds and tries once more, then keeps the previous snapshot. |
+| `now [emu\|all] [reason]` | Snapshot the enabled emulators (or one). Skips an emulator whose files did not change (a file with the same content counts as unchanged, even if its modified time differs; on a device without `md5sum` and `sha1sum`, a new size or modified time counts as a change, and the log says so once). If files change while they are being copied, it waits `SETTLE` seconds and tries once more, then keeps the previous snapshot. |
 | `list [emu]` | Write `savescript_list.txt`, one line per snapshot: `SNAP <emu> <id> <unix-time> <bytes> <files> <emu-version> <has-states 0\|1>` |
 | `report` | Write `savescript_report.txt` |
 | `restore <emu> <id>` | Put a snapshot back. See [Restore](#restore). |

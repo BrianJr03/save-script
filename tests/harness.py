@@ -145,6 +145,11 @@ exec "{REAL_TAR}" "$@"
     def no_tar(self):
         self.shim("tar", "exit 127\n")
 
+    def no_hash(self):
+        """md5sum and sha1sum missing: their shims fail the way a missing tool does."""
+        for name in ("md5sum", "sha1sum"):
+            self.shim(name, "exit 127\n")
+
     def tar_logged(self):
         """The real tar; the shim line logs every call."""
         self.shim("tar", f'exec "{REAL_TAR}" "$@"\n')
