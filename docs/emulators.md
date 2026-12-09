@@ -47,7 +47,8 @@ ENABLED=retroarch,ppsspp,ppssppduo,ppsspp_free,dolphin,duckstation,aethersx2,aza
 
 ## Games list
 
-`games` (see the README) splits each emulator's folders into games. Its scanners live in
+`games` (see the README) splits each emulator's folders into games, and `GAMES_<id>` picks
+the ones a backup takes (README, "Choosing games"), by the keys below. Its scanners live in
 `savescript_resolve.sh` as `sb_games_<name>`; the `<saves>` spec picks one (`@dolphin_saves`
 uses `dolphin`, a fixed `.../memcards` path `memcards`, `.../nand/user/save` `switch`). Other
 emulators are listed as one `_shared` entry per folder.

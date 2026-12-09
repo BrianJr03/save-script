@@ -235,7 +235,7 @@ def test_replaced_file_keeps_mode_but_gets_owner(saves):
 
 
 def test_sd_card_skips_owner_fix(device):
-    device.conf('SETTLE=0\nEMU_sd="com.example.sd|/storage/3A0D-5000/Emu/saves|-"\n')
+    device.conf('SETTLE=0\nEMU_sd="com.example.sd|/storage/3A0D-5000/Emu/saves|-"\nGAMES_sd=_shared\n')
     device.put("/storage/3A0D-5000/Emu/saves/x.sav", "x")
     device.mounts("/dev/block/dm-5 /data f2fs rw 0 0\n"
                   "/dev/block/vold/public:179,129 /mnt/media_rw/3A0D-5000 exfat rw 0 0\n"
@@ -325,7 +325,7 @@ def snap_at(t, pre=False):
 
 def prune_conf(device, keep, daily):
     device.conf(f"SETTLE=0\nKEEP={keep}\nKEEP_DAILY={daily}\n"
-                'EMU_fake="com.example.fake|/sdcard/Fake/saves|-"\n')
+                'EMU_fake="com.example.fake|/sdcard/Fake/saves|-"\nGAMES_fake=_shared\n')
 
 
 def test_retention_across_days(device):

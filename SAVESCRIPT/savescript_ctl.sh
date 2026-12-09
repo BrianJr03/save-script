@@ -24,7 +24,7 @@
 # SB_ROOT (empty on the device) is put in front of every absolute path, so the tests can
 # run this file against a fake device tree.
 
-VERSION=0.1.2
+VERSION=0.1.3
 
 R=${SB_ROOT:-}
 RUN=/data/local/tmp/savescript
@@ -60,6 +60,7 @@ SNAP_FORCE=0
 SNAP_SUFFIX=
 SNAP_STATES=
 RESTORE_LOADED=0
+GAMES_LOADED=0
 STOP_WAIT=${SB_STOP_WAIT:-10}
 LOCK_WAIT=${SB_LOCK_WAIT:-30}
 PRE_KEEP_DAYS=30
@@ -444,7 +445,9 @@ make_archive() {
     while IFS= read -r p; do
       if [ -L "$R/$p" ]; then continue
       elif [ -d "$R/$p" ]; then mkdir -p "$ARC_BASE.d/$p" || return 1
-      elif [ -f "$R/$p" ]; then cp -p "$R/$p" "$ARC_BASE.d/$p" 2>/dev/null || [ ! -e "$R/$p" ] || return 1
+      elif [ -f "$R/$p" ]; then
+        [ -d "$ARC_BASE.d/${p%/*}" ] || mkdir -p "$ARC_BASE.d/${p%/*}" || return 1
+        cp -p "$R/$p" "$ARC_BASE.d/$p" 2>/dev/null || [ ! -e "$R/$p" ] || return 1
       fi
     done < "$W/copy"
   fi
@@ -489,6 +492,13 @@ snap_emu_body() {
   fi
   build_excludes "$emu"
   cat "$W/rexcl" >> "$W/excl"
+  # GAMES_<emu> picks the games (games_pick in savescript_games.sh, sourced once); a
+  # pre-restore snapshot takes everything.
+  GAMES_META='*'
+  if [ "$reason" != prerestore ]; then
+    [ "$GAMES_LOADED" = 1 ] || { need_lib savescript_games.sh now && GAMES_LOADED=1; } || return 1
+    games_pick "$emu" || { [ "$RESULT" = skip ] && return 0; return 1; }
+  fi
   # Another emulator in this run already had the same folders (cmd_now keeps done.<emu>).
   cat "$W/srcs" "$W/excl" > "$W/key"
   for f in "$W"/done.*; do
@@ -549,6 +559,7 @@ snap_emu_body() {
     echo "files=$files"
     echo "version=${ver:--}"
     echo "states=$has_states"
+    echo "games=$GAMES_META"
     echo "format=$FMT"
     echo "reason=$reason"
     echo "ctl=$VERSION"
@@ -675,6 +686,7 @@ cmd_report() {
       resolve_emu "$e"
       while IFS="$TAB" read -r kind st p; do echo "  $kind $st $p"; done < "$W/resolved"
       x=$(conf_get "EXCLUDE_$e"); [ -n "$x" ] && echo "  exclude $x"
+      x=$(conf_get "GAMES_$e"); echo "  games ${x:-(none chosen: nothing is backed up)}"
     done < "$W/all"
     echo
     echo "== config file"

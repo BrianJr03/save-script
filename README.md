@@ -21,7 +21,13 @@ It is a plain shell script. It works on its own, and ThorSM can install, run and
    handheld. You get a `SAVESCRIPT` folder.
 2. Optional: copy `savescript.conf.example` to `savescript.conf` in the same folder and
    change it there. Without it, the example's values are used.
-3. In the AYN settings, use **Run script as Root** on one of the launchers below.
+3. Choose the games to back up for each emulator (ThorSM does this for you, or see
+   [Choosing games](#choosing-games)). Until you do, nothing is backed up.
+4. In the AYN settings, use **Run script as Root** on one of the launchers below.
+
+**Upgrading from 0.1.2 or older:** SaveScript now backs up only the games you choose. An
+emulator with no `GAMES_` line backs up nothing and logs `skip <emu> no games chosen` until
+you choose its games. Your existing snapshots are kept and pruned as usual.
 
 Each launcher is a one-line file that finds `savescript_ctl.sh` in `Download/` (or up to
 three folders deep in internal storage) and runs it, so the folder can be moved.
@@ -46,7 +52,7 @@ lines of the log.
 
 | Command | What it does |
 |---|---|
-| `now [emu\|all] [reason]` | Snapshot the enabled emulators (or one). Skips an emulator whose files did not change (a file with the same content counts as unchanged, even if its modified time differs; on a device without `md5sum` and `sha1sum`, a new size or modified time counts as a change, and the log says so once). If files change while they are being copied, it waits `SETTLE` seconds and tries once more, then keeps the previous snapshot. |
+| `now [emu\|all] [reason]` | Snapshot the chosen games of the enabled emulators (or of one; see [Choosing games](#choosing-games)). Skips an emulator whose files did not change (a file with the same content counts as unchanged, even if its modified time differs; on a device without `md5sum` and `sha1sum`, a new size or modified time counts as a change, and the log says so once). If files change while they are being copied, it waits `SETTLE` seconds and tries once more, then keeps the previous snapshot. |
 | `list [emu]` | Write `savescript_list.txt`, one line per snapshot: `SNAP <emu> <id> <unix-time> <bytes> <files> <emu-version> <has-states 0\|1>` |
 | `report` | Write `savescript_report.txt` |
 | `games [emu\|all]` | Write `savescript_games.txt`, the games each emulator has saves for. See [Games list](#games-list). |
@@ -86,6 +92,32 @@ changed. `all` (the default) lists the enabled emulators. Every line is tab sepa
 Files left out by `EXCLUDE_` lines and Azahar's save-only rules are never listed, and neither
 is installed Wii content. `docs/emulators.md` lists each emulator's keys.
 
+## Choosing games
+
+Each emulator backs up only the games you choose, by their keys from `savescript_games.txt`:
+
+    GAMES_dolphin="SMNE|GM4E01|_shared"
+
+- Keys are exact text, separated by `|`. `_shared` is the data no one game owns (system
+  saves, shared folders, `SRAM.raw`); a memory card is chosen by its file name
+  (`Mcd001.ps2`), since one card holds many games.
+- No `GAMES_` line (or an empty one): nothing is backed up for that emulator, and each
+  `now` logs `skip <emu> no games chosen` once. The watcher still watches it; its close
+  snapshot does nothing.
+- A snapshot takes the chosen games' files and nothing else, with `EXCLUDE_` lines still
+  applied: a game that isn't chosen is left out even when it sits inside a chosen folder,
+  and changes to it never count as a change. With `STATES=1` a chosen game's states come
+  along. The `.meta` file says which games it has (`games=SMNE|_shared`).
+- The first backup after you choose (or change) an emulator's games remembers every game
+  that is there, without a log line: you just picked from them. After that, a game that
+  shows up and isn't chosen is logged once as `new <emu> <key>`, so ThorSM can show it as
+  new. SaveScript keeps the games it has seen (and every game you ever chose) in
+  `.games_seen` in the emulator's backup folder.
+- If none of the chosen games is there, the log says `skip <emu> no chosen game found`.
+- Games you untick keep their old snapshots; those are pruned as usual.
+- An emulator without a games scanner (see `docs/emulators.md`) has a single `_shared` unit
+  per folder: `GAMES_<id>="_shared"` backs all of it up, as before 0.1.3.
+
 ## Where snapshots go
 
 `DEST` (default `/sdcard/SaveBackups`, an SD card path works too) gets one folder per
@@ -97,7 +129,7 @@ use them (see below). When `tar` or `gzip` is missing, a snapshot is a plain fol
 ## Restore
 
 `sh savescript_ctl.sh restore <emu> <snapshot-id>` puts a snapshot's files back. Files that
-were added after the snapshot are left alone. It needs `savescript_restore.sh` next to
+were added after the snapshot, and games the snapshot doesn't have, are left alone. It needs `savescript_restore.sh` next to
 `savescript_ctl.sh`. Step by step:
 
 1. The snapshot is unpacked into a private folder and checked. Every file must sit under
@@ -106,7 +138,8 @@ were added after the snapshot are left alone. It needs `savescript_restore.sh` n
    says `error <emu> unsafe snapshot` and nothing changes.
 2. The emulator is force-stopped. If it is still running after 10 seconds, nothing changes.
 3. A pre-restore snapshot (id ending in `-prerestore`) is taken of the current files, even
-   if nothing changed since the last one. If it fails, nothing changes.
+   if nothing changed since the last one. It covers every game, chosen or not
+   (`games=*` in its `.meta`). If it fails, nothing changes.
 4. The files are copied into place and keep their modified times from the snapshot, so
    the next backup sees nothing new. New files and folders get the owner, permissions and
    SELinux label of the folder they go into (`chcon`, or `restorecon` when `chcon` is

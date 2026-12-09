@@ -24,6 +24,7 @@ SETTLE={settle}
 INTERVAL={interval}
 ENABLED=fake
 EMU_fake="{PKG}|/sdcard/Fake/saves|-"
+GAMES_fake=_shared
 {extra}""")
 
 
@@ -189,6 +190,14 @@ def test_second_screen_counts_and_stays_open_below_close_adj(saves):
 def test_open_settings(saves, extra, steps):
     events = checks(saves, steps, extra=extra)
     assert events[:2] == ["open fake", "closed fake"] and len(closes(events)) == 1, events
+
+
+def test_close_with_no_games_chosen_takes_no_snapshot(saves):
+    """Still watched (open and closed are logged), but the close snapshot is a no-op."""
+    events = checks(saves, [0, 0, 0, None], extra="GAMES_fake=\n")
+    assert events == ["open fake", "closed fake"], events
+    assert [x for x in saves.log_lines() if x.endswith(" skip fake no games chosen")]
+    assert saves.snaps("fake") == []
 
 
 def same_size_edit(device):
@@ -558,7 +567,7 @@ def test_start_from_another_folder_replaces_the_watcher(saves):
     watching(saves)
     other = saves.other_folder()
     with open(os.path.join(other, "savescript.conf"), "w") as f:
-        f.write(f'SETTLE=0\nINTERVAL=0\nENABLED=fake2\nEMU_fake2="{PKG}|/sdcard/Fake/saves|-"\n')
+        f.write(f'SETTLE=0\nINTERVAL=0\nENABLED=fake2\nEMU_fake2="{PKG}|/sdcard/Fake/saves|-"\nGAMES_fake2=_shared\n')
     r = saves.run("start", folder=other)
     assert r.returncode == 0, r.stdout + r.stderr + saves.log()
     new = saves.watch_pid()

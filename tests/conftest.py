@@ -13,6 +13,7 @@ STATES=0
 SETTLE=0
 ENABLED=fake
 EMU_fake="com.example.fake|/sdcard/Fake/saves|/data/media/0/Fake/states"
+GAMES_fake="_shared"
 """
 
 
