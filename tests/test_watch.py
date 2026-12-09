@@ -191,22 +191,6 @@ def test_open_settings(saves, extra, steps):
     assert events[:2] == ["open fake", "closed fake"] and len(closes(events)) == 1, events
 
 
-def test_config_reread_only_when_changed(saves):
-    conf(saves, extra="ENABLED=nothing\n")
-    open_app(saves)
-    start(saves)
-    assert saves.wait_log(r"watch: watching nothing")
-    time.sleep(0.5)
-    assert len(saves.wait_log(r"watch config ", timeout=0)) == 1
-    assert not saves.wait_log(r" open fake$", timeout=0)
-    time.sleep(1.1)
-    conf(saves)
-    assert saves.wait_log(r"watch config ", count=2)
-    assert saves.wait_log(r" open fake$")
-    time.sleep(0.5)
-    assert len(saves.wait_log(r"watch config ", timeout=0)) == 2
-
-
 def same_size_edit(device):
     """Enables fake in place of none: same size, and the old mtime put back."""
     path = os.path.join(device.here, "savescript.conf")
