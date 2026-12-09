@@ -329,9 +329,11 @@ build_manifest() {
     ( cd "$R/" && find "$@" -type f -exec $HASH {} + ) > "$W/m.hash" 2>/dev/null
   else
     : > "$W/m.hash"
+    note_no_hash
   fi
+  # FILENAME, not NR == FNR: with no hash tool the hash list is empty.
   awk -v hl="$HASH_LEN" -v hs="$HASH_SKIP" '
-    NR == FNR { h[substr($0, hs + 1)] = substr($0, 1, hl); next }
+    FILENAME == ARGV[1] { h[substr($0, hs + 1)] = substr($0, 1, hl); next }
     {
       rest = $0
       for (i = 0; i < 5; i++) rest = substr(rest, index(rest, "\t") + 1)
@@ -342,6 +344,13 @@ build_manifest() {
     }' "$W/m.hash" "$W/m.stat" | LC_ALL=C sort -u -t "$TAB" -k7 > "$out"
   [ -s "$W/excl" ] && filter_manifest "$out"
   return 0
+}
+
+# Without md5sum or sha1sum, a file counts as changed when its size or modified time
+# does (count_changed). Logged once.
+note_no_hash() {
+  nh="tools: no md5sum or sha1sum, changes are found by size and modified time"
+  grep -qF "$nh" "$LOG" 2>/dev/null || log "$nh"
 }
 
 # Drops the lines of manifest $1 whose path (or a folder above it) matches a pattern
