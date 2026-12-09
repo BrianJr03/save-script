@@ -160,22 +160,12 @@ games_name() {
   esac
 }
 
-# Prints the EMU line and the GAME lines of emu $1.
-games_emu() {
-  if ! games_units "$1"; then
-    log "error $1 no usable EMU_$1 line"
-    [ -n "$(conf_get "EMU_$1")" ] && printf 'EMU\t%s\tno_folder\n' "$1"
-    return 0
-  fi
-  if [ ! -s "$W/srcs" ]; then
-    if not_installed "$PKG"; then printf 'EMU\t%s\tnot_installed\n' "$1"; else printf 'EMU\t%s\tno_folder\n' "$1"; fi
-    return 0
-  fi
-  printf 'EMU\t%s\tscanned\n' "$1"
-  games_walk "$W/gm"
-  # Each file goes to the unit with the longest path above it. Out: $W/gu (key, kind,
-  # bytes, mtime, main path), $W/gs (key, name source, path; one line per candidate,
-  # or "-" for none), $W/gbad (skipped scanner lines).
+# Which unit each file of $W/gm (games_walk) belongs to: the scanner line in $W/units
+# with the longest path above it. A unit with no files (a Wii title with an empty data
+# folder) doesn't count, for the listing or a per-game backup. Out: $W/gu (key, kind,
+# bytes, mtime, main path; units with files only), $W/gs (key, name source, path; one
+# line per candidate, or "-" for none), $W/gbad (skipped scanner lines).
+games_assign() {
   : > "$W/gbad"; : > "$W/gs"
   awk -F '\t' -v sc="$GSCAN" -v gs="$W/gs" -v bad="$W/gbad" '
     FILENAME == ARGV[1] {
@@ -228,6 +218,22 @@ games_emu() {
         for (j = 1; j <= nc[k]; j++) print k "\t" cand[k, j] > gs
       }
     }' "$W/units" "$W/gm" > "$W/gu"
+}
+
+# Prints the EMU line and the GAME lines of emu $1.
+games_emu() {
+  if ! games_units "$1"; then
+    log "error $1 no usable EMU_$1 line"
+    [ -n "$(conf_get "EMU_$1")" ] && printf 'EMU\t%s\tno_folder\n' "$1"
+    return 0
+  fi
+  if [ ! -s "$W/srcs" ]; then
+    if not_installed "$PKG"; then printf 'EMU\t%s\tnot_installed\n' "$1"; else printf 'EMU\t%s\tno_folder\n' "$1"; fi
+    return 0
+  fi
+  printf 'EMU\t%s\tscanned\n' "$1"
+  games_walk "$W/gm"
+  games_assign
   while IFS= read -r b; do
     log "games $1: skipped a unit (tab, | or both quotes in its key): $(printf '%s' "$b" | tr '\t' ' ')"
   done < "$W/gbad"
@@ -278,7 +284,8 @@ cmd_games() {
 # $1 emu. Unset GAMES: logs "skip <emu> no games chosen", sets RESULT=skip and fails;
 # the same, with "no chosen game found", when none of the chosen units is there.
 # Otherwise $W/srcs becomes the chosen units' paths (their states too when states_on
-# is 1) and $W/excl gets the other units inside them and the scanners' "-<path>" cuts,
+# is 1; only units with files count, as in the listing, see games_assign) and $W/excl
+# gets the other units inside them and the scanners' "-<path>" cuts,
 # so each file goes with the unit it belongs to. Sets GAMES_META (the chosen keys found,
 # "|" between them) and has_states. .games_seen in the emulator's backup folder keeps
 # the keys already seen, after a first line "<TAB>GAMES<TAB><the GAMES value>". The
@@ -290,6 +297,11 @@ games_pick() {
   gsel=$(conf_get "GAMES_$1")
   if [ -z "$gsel" ]; then log "skip $1 no games chosen"; RESULT=skip; return 1; fi
   games_units "$1" || return 1
+  # Only the units the listing shows (with files) count; the "-<path>" cuts stay.
+  games_walk "$W/gm"
+  games_assign
+  awk -F '\t' 'FILENAME == ARGV[1] { has[$1 "\t" $2] = 1; next }
+    index($0, "\t") == 0 || (($1 "\t" $2) in has)' "$W/gu" "$W/units" > "$W/gunits"
   printf '%s\n' "$gsel" | tr '|' '\n' > "$W/gsel"
   gseen=$R$DEST/$1/.games_seen
   cat "$gseen" > "$W/gseen" 2>/dev/null || : > "$W/gseen"
@@ -325,7 +337,7 @@ games_pick() {
       }
       for (i = 1; i <= nc; i++) print esc(substr(cut[i], 2)) > ex
       for (i = 1; i <= ns; i++) if (ord[i] in have) print ord[i] > found
-    }' "$W/gsel" "$W/gseen" "$W/units"
+    }' "$W/gsel" "$W/gseen" "$W/gunits"
   [ $gquiet = 1 ] || while IFS= read -r k; do log "new $1 $k"; done < "$W/gnew"
   { printf '%s\n' "$ghead"; grep -v "^$TAB" "$W/gseen"; cat "$W/gnew" "$W/gfound"; } |
     awk '!s[$0]++' > "$W/gseen.new"
