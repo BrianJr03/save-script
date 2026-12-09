@@ -26,7 +26,8 @@ INTERVAL=30
 SETTLE=5
 
 # The emulators to back up, by id, separated by commas. Empty = every EMU_ line below.
-ENABLED=
+# A commented-out EMU_ line is not used even when its id is listed here.
+ENABLED=retroarch,ppsspp,ppssppduo,ppsspp_free,dolphin,duckstation,aethersx2,azahar,azaharplus,lime3ds,melonds,eden,eden_nightly
 
 # One line per emulator:
 #   EMU_<id>="<package>|<saves>|<states>"
@@ -43,3 +44,86 @@ ENABLED=
 #   EXCLUDE_myemu="cache,*.tmp"
 
 # --- emulators (see docs/emulators.md) ---
+# One line per emulator: EMU_<id>="<package>|<saves>|<states>"
+#   <saves>/<states>: "-" (none), an absolute device path, or @<name> to run
+#   the resolver sb_res_<name> from savescript_resolve.sh (it reads the folder
+#   the user picked in the app). Internal storage is /data/media/0 (what apps
+#   see as /sdcard), SD cards are /storage/<uuid>. Ids use letters, digits and
+#   "_" only. Add your own lines and list the id in ENABLED.
+# Paths that don't exist are logged as "missing <emu> <path>" and skipped.
+
+# RetroArch: savefile_directory / savestate_directory from retroarch.cfg,
+# else RetroArch/saves|states (source: RetroArch configuration.c,
+# frontend/drivers/platform_unix.c; cfg location seen on the user's Thor).
+EMU_retroarch="com.retroarch|@retroarch_saves|@retroarch_states"
+
+# PPSSPP: <memstick>/PSP/SAVEDATA and PSP/PPSSPP_STATE, memstick from
+# files/memstick_dir.txt (source: PPSSPP NativeApp.cpp, app-android.cpp;
+# Gold and Duo URIs seen on the user's Thor point at different folders).
+EMU_ppsspp="org.ppsspp.ppssppgold|@ppsspp_saves|@ppsspp_states"
+EMU_ppssppduo="org.ppsspp.ppssppduo|@ppsspp_saves|@ppsspp_states"
+EMU_ppsspp_free="org.ppsspp.ppsspp|@ppsspp_saves|@ppsspp_states"
+
+# Dolphin: GC + Wii saves, StateSaves, in Android/data/<pkg>/files or the
+# legacy /sdcard/dolphin-emu (source: Dolphin DirectoryInitialization.kt;
+# folders seen on the user's Thor).
+EMU_dolphin="org.dolphinemu.dolphinemu|@dolphin_saves|@dolphin_states"
+
+# DuckStation: memcards / savestates under Android/data/<pkg>/files
+# (source: DuckStation android_strings.h names that data root; folder names
+# from core/settings.cpp. Not installed on the user's Thor).
+EMU_duckstation="com.github.stenzek.duckstation|/data/media/0/Android/data/com.github.stenzek.duckstation/files/memcards|/data/media/0/Android/data/com.github.stenzek.duckstation/files/savestates"
+
+# AetherSX2 / NetherSX2 (same package): memcards / sstates
+# (seen on the user's Thor).
+EMU_aethersx2="xyz.aethersx2.android|/data/media/0/Android/data/xyz.aethersx2.android/files/memcards|/data/media/0/Android/data/xyz.aethersx2.android/files/sstates"
+
+# Azahar, Azahar Plus, Lime3DS: user dir from the CITRA_DIRECTORY (or older
+# LIME3DS_DIRECTORY) shared pref, then sdmc + nand for saves, states for
+# states (source: Azahar PermissionsHandler.kt, common_paths.h; Lime3DS
+# PermissionsHandler.kt; AzaharPlus PermissionsHandler.kt; URIs seen on the
+# user's Thor). sdmc and nand also hold installed titles; the EXCLUDE_ lines
+# leave their content folders (sdmc/Nintendo 3DS/<id0>/<id1>/title/<high>/<low>/content
+# and nand/<id0>/title/<high>/<low>/content, source: Azahar am.cpp) out of
+# snapshots. Game saves (title/.../data) and extdata stay in.
+EMU_azahar="org.azahar_emu.azahar|@azahar_saves|@azahar_states"
+EMU_azaharplus="io.github.azaharplus.android|@azahar_saves|@azahar_states"
+EMU_lime3ds="io.github.lime3ds.android|@azahar_saves|@azahar_states"
+EXCLUDE_azahar="Nintendo 3DS/*/*/title/*/*/content,00000000000000000000000000000000/title/*/*/content"
+EXCLUDE_azaharplus="Nintendo 3DS/*/*/title/*/*/content,00000000000000000000000000000000/title/*/*/content"
+EXCLUDE_lime3ds="Nintendo 3DS/*/*/title/*/*/content,00000000000000000000000000000000/title/*/*/content"
+
+# melonDS: Android/data/<pkg>/files/saves, plus the sram_dir folder when
+# use_rom_dir is off; states only when save_state_location=internal_dir
+# (source: melonDS-android SharedPreferencesSettingsRepository.kt; saves
+# folder seen on the user's Thor). Saves kept next to ROMs aren't covered.
+EMU_melonds="me.magnum.melonds|@melonds_saves|@melonds_states"
+
+# Eden: nand/user/save under Android/data/<pkg>/files, no save states
+# (source: Eden build.gradle.kts for the package and .nightly suffix;
+# nightly folder seen on the user's Thor).
+EMU_eden="dev.eden.eden_emulator|/data/media/0/Android/data/dev.eden.eden_emulator/files/nand/user/save|-"
+EMU_eden_nightly="dev.eden.eden_emulator.nightly|/data/media/0/Android/data/dev.eden.eden_emulator.nightly/files/nand/user/save|-"
+
+# UNVERIFIED: Citron. Package from Citron forks' build.gradle.kts and its
+# Android/data folder is on the user's Thor, but the save folder wasn't
+# checked against Citron's source.
+#EMU_citron="org.citron.citron_emu|/data/media/0/Android/data/org.citron.citron_emu/files/nand/user/save|-"
+
+# UNVERIFIED: Sudachi. Package from Sudachi forks' build.gradle.kts; save
+# folder assumed to follow yuzu's layout. Not installed on the user's Thor.
+#EMU_sudachi="org.sudachi.sudachi_emu|/data/media/0/Android/data/org.sudachi.sudachi_emu/files/nand/user/save|-"
+
+# UNVERIFIED: yuzu. Its source is no longer published; package and layout
+# from memory. Not installed on the user's Thor.
+#EMU_yuzu="org.yuzu.yuzu_emu|/data/media/0/Android/data/org.yuzu.yuzu_emu/files/nand/user/save|-"
+
+# UNVERIFIED: Dolphin MMJR / MMJR2. Package from their build.gradle; these
+# forks may use their own legacy folder on /sdcard instead of Android/data.
+#EMU_dolphinmmjr="org.dolphinemu.mmjr|@dolphin_saves|@dolphin_states"
+
+# UNVERIFIED: Mupen64Plus FZ. Upstream mupen64plus-ae keeps game data in the
+# app's private files/GameData (AppData.java); per-game SramData, SlotSaves,
+# AutoSaves and UserSaves live there, so states come with the saves. Not
+# checked on the user's Thor (its Android/data folder is empty).
+#EMU_mupen64plusfz="org.mupen64plusae.v3.fzurita.pro|/data/data/org.mupen64plusae.v3.fzurita.pro/files/GameData|-"

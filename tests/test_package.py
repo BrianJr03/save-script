@@ -32,6 +32,10 @@ def test_conf_example_has_emulator_marker_and_general_keys():
         assert re.search(rf"^{key}=", text, re.M), key
 
 
+def test_resolver_ships_in_the_package():
+    assert os.path.isfile(os.path.join(PACKAGE, "savescript_resolve.sh"))
+
+
 def test_ctl_has_version_and_no_crlf():
     text = open(os.path.join(PACKAGE, "savescript_ctl.sh"), newline="").read()
     assert re.search(r"^VERSION=\d+\.\d+\.\d+$", text, re.M)
