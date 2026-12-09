@@ -105,6 +105,110 @@ EMU_fake="com.example.fake|/sdcard/Fake/saves|-"
     assert "1 backed up" in device.status()["state"] and "1 missing" in device.status()["state"]
 
 
+GONE_CONF = """SETTLE=0
+EMU_gone="com.example.gone|/sdcard/Nope/saves|-"
+EMU_fake="com.example.fake|/sdcard/Fake/saves|-"
+"""
+
+
+def test_missing_because_not_installed(device):
+    device.conf(GONE_CONF)
+    device.uninstalled("com.example.gone")
+    device.put("/data/media/0/Fake/saves/a.srm", "a")
+    assert device.run("now", "all").returncode == 0
+    lines = device.log_lines()
+    assert [line for line in lines if " missing " in line][0].endswith(" missing gone not installed")
+    assert not [line for line in lines if "missing gone /" in line], lines
+    assert "1 backed up" in device.status()["state"] and "1 missing" in device.status()["state"]
+    pm = [c for c in device.shim_calls() if c.startswith("pm ")]
+    assert pm == ["pm path com.example.gone"], "pm is asked only when nothing is there"
+
+
+def test_not_installed_but_folder_there_is_backed_up(device):
+    device.conf('SETTLE=0\nEMU_old="com.example.old|/sdcard/Old/saves|-"\n')
+    device.uninstalled("com.example.old")
+    device.put("/data/media/0/Old/saves/a.srm", "a")
+    device.run("now")
+    assert len(device.snaps("old")) == 1
+
+
+def test_missing_path_logged_when_pm_cannot_run(device):
+    device.conf(GONE_CONF)
+    device.shim("pm", "exit 127\n")
+    device.run("now", "all")
+    assert re.search(LOG_TIME + " missing gone /data/media/0/Nope/saves$", device.log(), re.M)
+    assert "not installed" not in device.log()
+
+
+def test_resolver_that_finds_nothing_is_logged(device):
+    os.remove(os.path.join(device.here, "savescript_resolve.sh"))
+    device.conf('SETTLE=0\nEMU_fake="com.example.fake|@fake|-"\n')
+    with open(os.path.join(device.here, "savescript_resolve.sh"), "w") as f:
+        f.write("sb_res_fake() {\n  return 0\n}\n")
+    device.run("now")
+    assert device.log_lines()[-1].endswith(" missing fake no save folder found")
+    assert "1 missing" in device.status()["state"]
+
+
+SHARED_CONF = """SETTLE=0
+ENABLED={enabled}
+EMU_plus="com.example.plus|/sdcard/Shared/saves|-"
+EMU_lime="com.example.lime|/storage/emulated/0/Shared/saves|-"
+EMU_fake="com.example.fake|/sdcard/Fake/saves|-"
+"""
+
+
+def shared(device, enabled="plus,lime,fake", extra=""):
+    device.conf(SHARED_CONF.format(enabled=enabled) + extra)
+    device.put("/data/media/0/Shared/saves/game.sav", "s")
+    device.put("/data/media/0/Fake/saves/a.srm", "a")
+
+
+def test_shared_folder_backed_up_once(device):
+    shared(device)
+    assert device.run("now").returncode == 0, device.log()
+    assert len(device.snaps("plus")) == 1 and device.snaps("lime") == [] and len(device.snaps("fake")) == 1
+    assert re.search(LOG_TIME + " skip lime same folder as plus$", device.log(), re.M)
+    assert device.status()["state"].startswith("now: 2 backed up, 1 unchanged, 0 missing")
+    device.run("now")
+    tail = [line.split(" ", 2)[2] for line in device.log_lines()[-3:]]
+    assert tail == ["skip plus unchanged", "skip lime same folder as plus", "skip fake unchanged"]
+
+
+def test_shared_folder_goes_to_the_first_enabled(device):
+    shared(device, enabled="lime,plus")
+    device.run("now")
+    assert len(device.snaps("lime")) == 1 and device.snaps("plus") == []
+    assert device.log_lines()[-1].endswith(" skip plus same folder as lime")
+
+
+def test_shared_folder_list_and_restore_per_id(device):
+    shared(device)
+    device.run("now", "lime")
+    lime_snap = device.snaps("lime")[0]
+    time.sleep(1.1)
+    device.put("/data/media/0/Shared/saves/game.sav", "s2")
+    device.run("now")
+    plus_snap = device.snaps("plus")[0]
+    assert device.snaps("lime") == [lime_snap]
+    device.run("list")
+    ids = [tuple(line.split(" ")[1:3]) for line in device.list_lines()]
+    assert ("lime", lime_snap) in ids and ("plus", plus_snap) in ids and len(ids) == 3, ids
+    device.run("list", "lime")
+    assert len(device.list_lines()) == 1
+    assert device.run("restore", "lime", lime_snap).returncode == 0, device.log()
+    assert open(device.dev("/data/media/0/Shared/saves/game.sav")).read() == "s"
+    assert device.run("restore", "plus", plus_snap).returncode == 0, device.log()
+    assert open(device.dev("/data/media/0/Shared/saves/game.sav")).read() == "s2"
+
+
+def test_shared_folder_with_other_excludes_is_backed_up(device):
+    shared(device, extra='EXCLUDE_lime="*.tmp"\n')
+    device.run("now")
+    assert len(device.snaps("plus")) == 1 and len(device.snaps("lime")) == 1
+    assert "same folder" not in device.log()
+
+
 def test_states_included_when_on(saves):
     saves.conf(open(os.path.join(saves.here, "savescript.conf")).read().replace("STATES=0", "STATES=1"))
     saves.run("now")

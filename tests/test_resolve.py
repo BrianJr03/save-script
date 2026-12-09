@@ -348,7 +348,7 @@ def test_retroarch_android_data_cfg_wins(shell, root):
 
 ENABLED = (
     "retroarch,ppsspp,ppssppduo,ppsspp_free,dolphin,duckstation,aethersx2,"
-    "azahar,azaharplus,lime3ds,melonds,eden,eden_nightly"
+    "azahar,azaharplus,melonds,eden,eden_nightly"
 )
 
 
