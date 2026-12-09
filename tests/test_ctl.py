@@ -174,7 +174,7 @@ def test_autostart_state_reads_boot_file(saves):
     saves.run("list")
     assert saves.status()["autostart"] is False
     saves.put("/data/boot_start.sh", "sh /data/local/tmp/dropcache_body.sh plus > /dev/null 2>&1 &\n"
-              f"sh {RUN}/savescript_ctl.sh start > /dev/null 2>&1 &\n")
+              f"sh {RUN}/savescript_watch.sh >/dev/null 2>&1 & # savescript\n")
     saves.run("list")
     assert saves.status()["autostart"] is True
 
@@ -257,20 +257,11 @@ def test_lock_respects_live_pid_via_sb_root(saves):
         f.write("4242\n")
     os.makedirs(saves.dev("/proc/4242"))
     r = saves.run("now")
-    assert r.returncode == 1 and "another snapshot" in saves.status()["state"]
+    assert r.returncode == 3 and "another snapshot" in saves.status()["state"]
     os.rmdir(saves.dev("/proc/4242"))
     r = saves.run("now")
     assert r.returncode == 0 and len(saves.snaps("fake")) == 1
     assert not os.path.exists(lock)
-
-
-def test_later_commands_are_stubs(saves):
-    for cmd in ("start", "stop", "autostart", "uninstall"):
-        r = saves.run(cmd)
-        assert r.returncode == 2, cmd
-        assert saves.status()["state"] == f"{cmd}: not yet available in this version"
-        assert saves.log_lines()[-1].endswith(f"{cmd} not yet available")
-    assert not os.path.exists(saves.dev("/data/boot_start.sh"))
 
 
 def test_work_files_cleaned_up(saves):

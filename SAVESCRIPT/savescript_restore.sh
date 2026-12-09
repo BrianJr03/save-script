@@ -221,15 +221,6 @@ fs_type() {
     END { print t }' "$R$PROC/mounts" 2>/dev/null
 }
 
-# SELinux label of $1, or nothing.
-label_of() {
-  l=$(ls -Zd "$1" 2>/dev/null | awk '{ print $1 }')
-  case $l in *:*:*) ;; *) l=$(stat -c %C "$1" 2>/dev/null) ;; esac
-  case $l in *:*:*) ;; *) l= ;; esac
-  case $l in *[!A-Za-z0-9_:,.-]*) l= ;; esac
-  echo "$l"
-}
-
 # Owner, modes and label of folder $1 (relative) -> REF_OWNER, REF_DMODE, REF_FMODE,
 # REF_LABEL, REF_SKIP=1 on file systems without owners (exFAT, FAT, FUSE).
 ref_attrs() {

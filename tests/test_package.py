@@ -28,7 +28,7 @@ def test_launchers_are_one_comment_and_one_sh_line():
 def test_conf_example_has_emulator_marker_and_general_keys():
     text = open(os.path.join(PACKAGE, "savescript.conf.example")).read()
     assert "# --- emulators (see docs/emulators.md) ---" in text
-    for key in ("DEST", "STATES", "KEEP", "KEEP_DAILY", "INTERVAL", "SETTLE", "ENABLED"):
+    for key in ("DEST", "STATES", "KEEP", "KEEP_DAILY", "INTERVAL", "SETTLE", "CLOSE_ADJ", "AUTOSTART", "ENABLED"):
         assert re.search(rf"^{key}=", text, re.M), key
 
 
@@ -44,8 +44,22 @@ def test_restore_lib_ships_in_the_package():
 
 def test_ci_zip_check_lists_every_script():
     ci = open(os.path.join(os.path.dirname(PACKAGE), ".github", "workflows", "ci.yml")).read()
-    for f in ("savescript_ctl.sh", "savescript_resolve.sh", "savescript_restore.sh"):
+    for f in ("savescript_ctl.sh", "savescript_resolve.sh", "savescript_restore.sh",
+              "savescript_service.sh", "savescript_watch.sh"):
         assert f in ci, f
+
+
+def test_watcher_and_service_ship_in_the_package():
+    for name in ("savescript_watch.sh", "savescript_service.sh"):
+        text = open(os.path.join(PACKAGE, name), newline="").read()
+        assert "\r" not in text, name
+    assert "cmd_start()" in open(os.path.join(PACKAGE, "savescript_service.sh")).read()
+
+
+def test_launchers_never_match_the_watcher():
+    # ThorSM's cmdlineMatch and bootMatch are "savescript_watch".
+    for name in LAUNCHERS:
+        assert "savescript_watch" not in open(os.path.join(PACKAGE, name)).read(), name
 
 
 def test_ctl_has_version_and_no_crlf():

@@ -32,10 +32,10 @@ three folders deep in internal storage) and runs it, so the folder can be moved.
 |---|---|
 | `savescript_now.sh` | Back up every enabled emulator now |
 | `savescript_report.sh` | Write `savescript_report.txt` (settings, tools, save folders, log) |
-| `savescript_run.sh` | Start watching: back up each emulator after you close it (coming soon) |
-| `savescript_stop.sh` | Stop watching (coming soon) |
-| `savescript_autostart_on.sh` / `_off.sh` | Start watching at every boot, or stop that (coming soon) |
-| `savescript_uninstall.sh` | Remove everything outside the folder. Backups are kept (coming soon) |
+| `savescript_run.sh` | Start watching: back up each emulator after you close it |
+| `savescript_stop.sh` | Stop watching |
+| `savescript_autostart_on.sh` / `_off.sh` | Start watching at every boot, or stop that |
+| `savescript_uninstall.sh` | Stop watching and remove everything outside the folder. Backups are kept |
 
 After every run, `savescript_status.txt` in the folder says what happened and shows the last
 lines of the log.
@@ -46,12 +46,15 @@ lines of the log.
 
 | Command | What it does |
 |---|---|
-| `now [emu\|all]` | Snapshot the enabled emulators (or one). Skips an emulator whose files did not change. If files change while they are being copied, it waits `SETTLE` seconds and tries once more, then keeps the previous snapshot. |
+| `now [emu\|all] [reason]` | Snapshot the enabled emulators (or one). Skips an emulator whose files did not change. If files change while they are being copied, it waits `SETTLE` seconds and tries once more, then keeps the previous snapshot. |
 | `list [emu]` | Write `savescript_list.txt`, one line per snapshot: `SNAP <emu> <id> <unix-time> <bytes> <files> <emu-version> <has-states 0\|1>` |
 | `report` | Write `savescript_report.txt` |
 | `restore <emu> <id>` | Put a snapshot back. See [Restore](#restore). |
 | `prune [emu\|all]` | Delete old snapshots by the retention rules below. `now` also prunes an emulator after each new snapshot. |
-| `start`, `stop`, `autostart on\|off`, `uninstall` | Coming in a later version |
+| `start` | Start the watcher. See [Watcher](#watcher). |
+| `stop` | Stop the watcher |
+| `autostart on\|off` | Add or remove the watcher's line in `/data/boot_start.sh` |
+| `uninstall` | Stop the watcher, turn autostart off and delete `/data/local/tmp/savescript`. Your backups in `DEST` and this folder are never touched. |
 
 ## Where snapshots go
 
@@ -84,6 +87,37 @@ The log line is `restore <emu> snap=<id> pre=<pre-restore id> warn=<none|version
 differs from the one that made them, so the states may not load. The saves still restore.
 While a restore runs, the file `restoring.<emu>` in `/data/local/tmp/savescript` tells the
 watcher to leave that emulator alone. To undo a restore, restore the pre-restore snapshot.
+
+## Watcher
+
+`start` copies the scripts and your config to `/data/local/tmp/savescript` and starts
+`savescript_watch.sh` from there in the background. `savescript_status.txt` then says
+`running (pid N)`. Only one watcher runs at a time; `start` while it runs does nothing.
+
+Every 5 seconds the watcher checks each enabled emulator. It counts an emulator as open
+while Android keeps its process in the foreground or visible (an `oom_score_adj` below
+`CLOSE_ADJ`, default 200), and as closed once it is no longer either or the process is gone. After
+a close it waits `SETTLE` seconds and takes a snapshot (`reason=close`). While an emulator
+stays open, it takes one every `INTERVAL` minutes (`reason=interval`). Unchanged saves are
+skipped as usual. It leaves an emulator alone while a restore of it runs, and it re-reads
+the config whenever you change it.
+
+`stop` ends the watcher (it is killed if it does not stop within 10 seconds).
+
+### Autostart
+
+`autostart on` adds one line to `/data/boot_start.sh`, which the firmware runs at every
+boot:
+
+    sh /data/local/tmp/savescript/savescript_watch.sh >/dev/null 2>&1 & # savescript
+
+At boot the watcher waits until Android has finished starting and the storage that `DEST` is on
+is mounted. `autostart off` removes the line.
+
+AynRamScript uses the same file. SaveScript only adds or removes its own line and leaves
+every other line, the file's permissions and its SELinux label as they are. AynRamScript
+rewrites the file on every start and stop, so in rare cases our line can go missing; the
+next `start` puts it back. Set `AUTOSTART=on` or `off` in the config to override that.
 
 ## Retention
 

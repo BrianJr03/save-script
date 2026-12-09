@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 import tarfile
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PACKAGE = os.path.join(ROOT, "SAVESCRIPT")
@@ -27,7 +28,8 @@ SHIM_NAMES = ("am", "dumpsys", "pidof", "getprop", "chown", "chmod", "chcon", "r
 SHIM_BODY = {
     "dumpsys": 'if [ "$1" = package ] && [ -r "$SB_ROOT/../dumpsys/$2" ]; then\n'
                '  echo "    versionName=$(cat "$SB_ROOT/../dumpsys/$2")"\nfi\n',
-    "getprop": 'echo "fake-$1"\n',
+    # getprop answers from $SB_ROOT/../props/<name>, else "fake-<name>".
+    "getprop": 'if [ -r "$SB_ROOT/../props/$1" ]; then cat "$SB_ROOT/../props/$1"; else echo "fake-$1"; fi\n',
     # am force-stop ends the fake process unless a "stubborn" file exists.
     # With a <name>.linger file the process is still there for one more pidof.
     "am": 'if [ "$1" = force-stop ] && [ ! -e "$SB_ROOT/../stubborn" ] && [ ! -e "$SB_ROOT/../pids/$2.linger" ]; then\n'
@@ -80,6 +82,10 @@ class Device:
         shutil.copytree(PACKAGE, self.here)
         for name in SHIM_NAMES:
             self.shim(name, SHIM_BODY.get(name, ""))
+        self.extra_env = {}
+        self.prop("sys.boot_completed", "1")
+        # Internal storage is mounted once Android/ shows up in it.
+        os.makedirs(self.dev("/data/media/0/Android"), exist_ok=True)
 
     # ---- files ----
     def dev(self, path):
@@ -148,6 +154,38 @@ exec "{REAL_TAR}" "$@"
                         f'  awk -F "\\t" -v p="$2" \'$1 == p {{ print $2 " " p; found = 1 }} END {{ exit !found }}\' "{path}"; exit\n'
                         f'fi\nexec "{REAL_LS}" "$@"\n')
 
+    def prop(self, name, value):
+        os.makedirs(os.path.join(self.tmp, "props"), exist_ok=True)
+        with open(os.path.join(self.tmp, "props", name), "w") as f:
+            f.write(value + "\n")
+
+    def adj(self, pid, value):
+        """oom_score_adj of fake process pid."""
+        self.put(f"/proc/{pid}/oom_score_adj", f"{value}\n")
+
+    def gone(self, package):
+        try:
+            os.remove(os.path.join(self.tmp, "pids", package))
+        except FileNotFoundError:
+            pass
+
+    def boot_file(self):
+        return self.read(self.dev("/data/boot_start.sh"))
+
+    def watch_pid(self):
+        pid = self.read(self.dev(RUN + "/watch.lock/pid")).strip()
+        return int(pid) if pid.isdigit() else None
+
+    def wait_log(self, pattern, timeout=15, count=1):
+        """Waits until 'count' log lines match regex 'pattern'; returns them."""
+        rx = re.compile(pattern)
+        end = time.time() + timeout
+        while True:
+            hits = [line for line in self.log_lines() if rx.search(line)]
+            if len(hits) >= count or time.time() > end:
+                return hits
+            time.sleep(0.05)
+
     def mounts(self, text):
         with open(self.dev("/proc/mounts"), "w") as f:
             f.write(text)
@@ -155,8 +193,13 @@ exec "{REAL_TAR}" "$@"
     # ---- running ----
     def env(self):
         # COPYFILE_DISABLE: macOS tar would add ._ AppleDouble files.
-        return dict(os.environ, SB_ROOT=self.root, SB_SHIMLOG=self.shimlog, COPYFILE_DISABLE="1", SB_STOP_WAIT="1",
-                    PATH=self.shims + os.pathsep + os.environ["PATH"])
+        # The watcher knobs: fast checks, a cap so no test leaves one running, and a
+        # fake /proc/<pid>/cmdline so "savescript_watch" matching works without /proc.
+        env = dict(os.environ, SB_ROOT=self.root, SB_SHIMLOG=self.shimlog, COPYFILE_DISABLE="1", SB_STOP_WAIT="1",
+                   SB_SH=SHELL, SB_FAKE_PROC="1", SB_WATCH_POLL="0.1", SB_WATCH_MAX="600", SB_BOOT_WAIT="20",
+                   SB_INTERVAL_UNIT="1", PATH=self.shims + os.pathsep + os.environ["PATH"])
+        env.update(self.extra_env)
+        return env
 
     def run(self, *args):
         return subprocess.run([SHELL, os.path.join(self.here, "savescript_ctl.sh"), *args],

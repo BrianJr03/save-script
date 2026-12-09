@@ -27,6 +27,16 @@ INTERVAL=30
 # trying again when files were still changing.
 SETTLE=5
 
+# The watcher counts an emulator as closed when Android ranks its process at this
+# oom_score_adj or higher (200 = no longer in the foreground or visible), or when the
+# process is gone.
+CLOSE_ADJ=200
+
+# on = "start" puts the watcher's line back in /data/boot_start.sh if it went missing
+# (AynRamScript rewrites that file on every start and stop). off = never. Empty = follow
+# the last "autostart on" or "autostart off".
+AUTOSTART=
+
 # The emulators to back up, by id, separated by commas. Empty = every EMU_ line below.
 # A commented-out EMU_ line is not used even when its id is listed here.
 ENABLED=retroarch,ppsspp,ppssppduo,ppsspp_free,dolphin,duckstation,aethersx2,azahar,azaharplus,lime3ds,melonds,eden,eden_nightly
