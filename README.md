@@ -156,7 +156,10 @@ watcher to leave that emulator alone. To undo a restore, restore the pre-restore
 
 `start` copies the scripts and your config to `/data/local/tmp/savescript` and starts
 `savescript_watch.sh` from there in the background. `savescript_status.txt` then says
-`running (pid N)`. Only one watcher runs at a time. If one is already running (from this
+`running (pid N)`. The watcher and the backups it starts only ever run those copies; the
+SAVESCRIPT folder is read for `savescript.conf` and gets the status file, but no code from
+it runs in the background. After updating SaveScript, run `start` again to install the new
+scripts (the log says `watch: code updated`). Only one watcher runs at a time. If one is already running (from this
 folder or another copy of SaveScript), `start` stops it first and starts this folder's
 watcher instead. It waits up to 30 seconds for a snapshot or restore in progress to finish
 and never stops one halfway; if it is still running after that, `start` changes nothing and

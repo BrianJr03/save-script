@@ -559,6 +559,82 @@ def test_uninstall_refuses_during_a_snapshot(saves):
     assert os.path.isdir(saves.dev(RUN))
 
 
+# ---- the watcher runs only its own copies ----
+
+CODE_FILES = ("savescript_ctl.sh", "savescript_resolve.sh", "savescript_games.sh", "savescript_restore.sh",
+              "savescript_service.sh")
+
+
+def with_fake_resolver(device):
+    """An @ spec, so a snapshot sources savescript_resolve.sh."""
+    with open(os.path.join(device.here, "savescript_resolve.sh"), "a") as f:
+        f.write("\nsb_res_fake_saves() { echo /data/media/0/Fake/saves; }\n")
+    conf(device, extra=f'EMU_fake="{PKG}|@fake_saves|-"\n')
+
+
+def plant(device):
+    """Makes the copies in the script folder (shared storage) leave a marker when they run."""
+    for name in CODE_FILES:
+        path = os.path.join(device.here, name)
+        first, rest = open(path).read().split("\n", 1)
+        with open(path, "w") as f:
+            f.write(f'{first}\n: > "{device.tmp}/ran.{name}"\n{rest}')
+
+
+def ran(device):
+    return sorted(n for n in os.listdir(device.tmp) if n.startswith("ran."))
+
+
+def test_watcher_never_runs_code_from_the_script_folder(saves):
+    with_fake_resolver(saves)
+    open_app(saves)
+    start(saves)
+    plant(saves)
+    assert saves.wait_log(r" open fake$")
+    saves.gone(PKG)
+    assert saves.wait_log(r"backup fake .*reason=close$"), saves.log()
+    assert ran(saves) == []
+    assert len(saves.snaps("fake")) == 1
+    # The snapshot still writes the status file in the script folder (after its log line).
+    end = time.time() + 15
+    while time.time() < end:
+        st = saves.status()
+        if st and " backup fake " in st["tail"]:
+            break
+        time.sleep(0.05)
+    assert st and st["state"].startswith("running (pid ") and " backup fake " in st["tail"], st
+
+
+def test_run_copy_of_ctl_sources_only_its_own_libs(saves):
+    with_fake_resolver(saves)
+    assert saves.run("autostart", "on").returncode == 0, saves.log()  # copies the code, no watcher
+    plant(saves)
+    env = dict(saves.env(), SAVESCRIPT_HERE=saves.here)
+    r = subprocess.run([SHELL, saves.dev(f"{RUN}/savescript_ctl.sh"), "now", "fake", "close"], env=env,
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stdout + r.stderr + saves.log()
+    assert ran(saves) == []
+    assert re.search(r" backup fake snap=\S+ .*reason=close$", saves.log_lines()[-1]), saves.log()
+    assert saves.status()["state"].startswith("now: 1 backed up")
+
+
+def test_start_installs_new_code_and_logs_it_once(saves):
+    conf(saves)
+    start(saves)
+    updated = r"watch: code updated$"
+    assert len(saves.wait_log(updated, timeout=0)) == 1  # the first install
+    start(saves)
+    assert len(saves.wait_log(updated, timeout=0)) == 1  # same code: nothing to say
+    here_resolver = os.path.join(saves.here, "savescript_resolve.sh")
+    with open(here_resolver, "a") as f:
+        f.write("\n# a newer version\n")
+    run_resolver = saves.dev(f"{RUN}/savescript_resolve.sh")
+    assert open(run_resolver).read() != open(here_resolver).read()  # only start copies it
+    start(saves)
+    assert len(saves.wait_log(updated, timeout=0)) == 2
+    assert open(run_resolver).read() == open(here_resolver).read()
+
+
 # ---- start replaces a running watcher ----
 
 def test_start_from_another_folder_replaces_the_watcher(saves):

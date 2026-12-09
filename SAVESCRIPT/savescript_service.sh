@@ -36,18 +36,25 @@ unlock_dir() {
   return 0
 }
 
-# Copies the watcher and what it runs to /data/local/tmp/savescript, and records this
-# folder so the watcher reads the config and writes the status file here.
+# Copies the watcher and the code it runs from this file's folder (CODE) to
+# /data/local/tmp/savescript, plus the config, and records HERE so the watcher reads the
+# config and writes the status file there. The watcher and the snapshots it starts only
+# run these copies, so running start again is how new code is installed; that logs
+# "watch: code updated" when a copy changed.
 install_run() {
   mkdir -p "$R$RUN" 2>/dev/null || return 1
-  [ -r "$HERE/savescript_watch.sh" ] || { WHY="savescript_watch.sh is missing from $HERE"; return 1; }
-  if [ "$(cd "$HERE" 2>/dev/null && pwd -P)" != "$(cd "$R$RUN" && pwd -P)" ]; then
+  [ -r "$CODE/savescript_watch.sh" ] || { WHY="savescript_watch.sh is missing from $CODE"; return 1; }
+  if [ "$(cd "$CODE" 2>/dev/null && pwd -P)" != "$(cd "$R$RUN" && pwd -P)" ]; then
+    upd=0
     for f in $RUN_FILES savescript.conf; do
-      [ -r "$HERE/$f" ] || continue
-      cp -f "$HERE/$f" "$R$RUN/.$f.tmp" 2>/dev/null && mv -f "$R$RUN/.$f.tmp" "$R$RUN/$f" ||
+      src=$CODE/$f; [ $f = savescript.conf ] && src=$HERE/$f
+      [ -r "$src" ] || continue
+      case $f in *.sh) cmp -s "$src" "$R$RUN/$f" || upd=1 ;; esac
+      cp -f "$src" "$R$RUN/.$f.tmp" 2>/dev/null && mv -f "$R$RUN/.$f.tmp" "$R$RUN/$f" ||
         { WHY="cannot write $RUN"; return 1; }
     done
     printf '%s\n' "$HERE" > "$HOMEF"
+    [ $upd = 1 ] && log "watch: code updated"
   fi
   return 0
 }
