@@ -27,11 +27,31 @@ MAX_CHECKS=${SB_WATCH_MAX:-0}
 BOOT_WAIT=${SB_BOOT_WAIT:-300}
 UNIT=${SB_INTERVAL_UNIT:-60}
 
+# The run folder holds this file and the code it runs as root: it must be root's
+# (SB_RUN_UID in the tests), mode 700 and not a link (savescript_ctl.sh's secure_run). A
+# wrong owner or mode is fixed; if it can't be, nothing else from the folder runs.
+run_ok() {
+  [ -L "$RUND" ] && return 1
+  set -- $(stat -c '%u %a' "$RUND" 2>/dev/null || stat -f '%u %Lp' "$RUND" 2>/dev/null)
+  RUN_WAS="owner ${1:-?}, mode ${2:-?}"
+  [ "$1" = "${SB_RUN_UID:-0}" ] && [ "${2#"${2%???}"}" = 700 ]
+}
+RUN_FIXED=
+if ! run_ok; then
+  RUN_FIXED=$RUN_WAS
+  [ -L "$RUND" ] || { chown 0:0 "$RUND"; chmod 700 "$RUND"; } 2>/dev/null
+  if ! run_ok; then
+    [ -L "$RUND" ] || echo "$(date '+%m-%d %H:%M:%S') error watch: $RUN has $RUN_WAS, which cannot be fixed; not starting" >> "$RUND/savescript_log.txt"
+    exit 1
+  fi
+fi
+
 SAVESCRIPT_LIB=1
 . "$RUND/savescript_ctl.sh" || exit 1
 . "$RUND/savescript_service.sh" || exit 1
 unset SAVESCRIPT_LIB
 set_code "$RUND"
+[ -n "$RUN_FIXED" ] && log "watch: fixed $RUN (was $RUN_FIXED)"
 WS=$RUND/watch.state
 OWNS_LOCK=0
 CONF_KEY=

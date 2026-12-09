@@ -159,7 +159,10 @@ watcher to leave that emulator alone. To undo a restore, restore the pre-restore
 `running (pid N)`. The watcher and the backups it starts only ever run those copies; the
 SAVESCRIPT folder is read for `savescript.conf` and gets the status file, but no code from
 it runs in the background. After updating SaveScript, run `start` again to install the new
-scripts (the log says `watch: code updated`). Only one watcher runs at a time. If one is already running (from this
+scripts (the log says `watch: code updated`). `/data/local/tmp/savescript` belongs to root
+with mode 700, so nothing else can change those copies. Every run and the watcher check
+that; a wrong owner or mode is fixed and logged. If it can't be fixed (or the folder is a
+link), nothing runs from it: a command says why in the status file, the watcher in the log. Only one watcher runs at a time. If one is already running (from this
 folder or another copy of SaveScript), `start` stops it first and starts this folder's
 watcher instead. It waits up to 30 seconds for a snapshot or restore in progress to finish
 and never stops one halfway; if it is still running after that, `start` changes nothing and
