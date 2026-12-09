@@ -3,7 +3,7 @@
 The tests run the shipped script unchanged against a fake device tree:
   - SB_ROOT points at a temporary folder; the script puts it in front of every absolute
     path (/data, /sdcard, /storage, /proc).
-  - A folder of PATH shims stands in for Android tools (am, dumpsys, pidof, getprop,
+  - A folder of PATH shims stands in for Android tools (am, dumpsys, pidof, getprop, pm,
     chown, chcon, restorecon, input). Each shim logs its call to shims.log.
   - The script folder (the one the launchers live in) is a copy of SAVESCRIPT/.
 
@@ -22,7 +22,7 @@ RUN = "/data/local/tmp/savescript"
 REAL_TAR = shutil.which("tar")
 REAL_LS = shutil.which("ls")
 
-SHIM_NAMES = ("am", "dumpsys", "pidof", "getprop", "chown", "chmod", "chcon", "restorecon", "input")
+SHIM_NAMES = ("am", "dumpsys", "pidof", "getprop", "chown", "chmod", "chcon", "restorecon", "input", "pm")
 
 # dumpsys prints "versionName=<v>" from $SB_ROOT/../dumpsys/<package>, if that file exists.
 SHIM_BODY = {
@@ -34,6 +34,8 @@ SHIM_BODY = {
     # With a <name>.linger file the process is still there for one more pidof.
     "am": 'if [ "$1" = force-stop ] && [ ! -e "$SB_ROOT/../stubborn" ] && [ ! -e "$SB_ROOT/../pids/$2.linger" ]; then\n'
           '  rm -f "$SB_ROOT/../pids/$2"\nfi\n',
+    # pm path lists every package as installed unless $SB_ROOT/../uninstalled/<name> exists.
+    "pm": 'if [ "$1" = path ] && [ ! -e "$SB_ROOT/../uninstalled/$2" ]; then echo "package:/data/app/$2/base.apk"; fi\n',
     # pidof prints the pids in $SB_ROOT/../pids/<name> and logs what it answered.
     "pidof": 'p="$SB_ROOT/../pids/$1"; out=$(cat "$p" 2>/dev/null)\n'
              'if [ -e "$p.linger" ]; then rm -f "$p.linger"; [ -e "$SB_ROOT/../stubborn" ] || rm -f "$p"; fi\n'
@@ -143,6 +145,11 @@ exec "{REAL_TAR}" "$@"
             open(os.path.join(self.tmp, "pids", package + ".linger"), "w").close()
         if stubborn:
             open(os.path.join(self.tmp, "stubborn"), "w").close()
+
+    def uninstalled(self, package):
+        """pm no longer lists package."""
+        os.makedirs(os.path.join(self.tmp, "uninstalled"), exist_ok=True)
+        open(os.path.join(self.tmp, "uninstalled", package), "w").close()
 
     def labels(self, labels):
         """SELinux labels by device path, answered by an 'ls -Zd' shim (other ls calls are real)."""

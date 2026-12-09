@@ -12,14 +12,17 @@ An `@<name>` spec reads the folder you picked inside the emulator (from its
 settings files) at backup time, so it follows you if you move it. Paths use
 the names root sees: internal storage (`/sdcard`) is `/data/media/0`, an SD
 card is `/storage/<uuid>`. A folder that doesn't exist is logged as
-`missing <emu> <path>` and skipped.
+`missing <emu> <path>` and skipped. When an emulator has nothing to back up,
+the log says why: `missing <emu> not installed` when Android doesn't list its
+package, or `missing <emu> no save folder found` when its `@<name>` spec found
+no folder (for example, a folder was never picked in the app).
 
 States are only backed up when `STATES=1`.
 
 Default `ENABLED` list:
 
 ```
-ENABLED=retroarch,ppsspp,ppssppduo,ppsspp_free,dolphin,duckstation,aethersx2,azahar,azaharplus,lime3ds,melonds,eden,eden_nightly
+ENABLED=retroarch,ppsspp,ppssppduo,ppsspp_free,dolphin,duckstation,aethersx2,azahar,azaharplus,melonds,eden,eden_nightly
 ```
 
 ## Defaults
@@ -35,7 +38,7 @@ ENABLED=retroarch,ppsspp,ppssppduo,ppsspp_free,dolphin,duckstation,aethersx2,aza
 | aethersx2 | xyz.aethersx2.android | `.../files/memcards` | `.../files/sstates` | Fixed path. NetherSX2 uses the same package. | Verified: folders on a Thor |
 | azahar | org.azahar_emu.azahar | `<user dir>/sdmc`, `<user dir>/nand` | `<user dir>/states` | User folder from the `CITRA_DIRECTORY` setting (older Lime3DS builds: `LIME3DS_DIRECTORY`). | Verified: Azahar source (PermissionsHandler.kt, common_paths.h) |
 | azaharplus | io.github.azaharplus.android | same as azahar | same as azahar | Same as azahar. | Verified: AzaharPlus source, settings on a Thor |
-| lime3ds | io.github.lime3ds.android | same as azahar | same as azahar | Same as azahar. | Verified: Lime3DS source, settings on a Thor |
+| lime3ds | io.github.lime3ds.android | same as azahar | same as azahar | Same as azahar. Its lines are commented out and it's not in `ENABLED`, because it usually shares Azahar Plus's folder. | Verified: Lime3DS source, settings on a Thor |
 | melonds | me.magnum.melonds | `.../files/saves`, plus the custom save folder | `.../files/savestates` | The custom save folder (`sram_dir`) is added when "save next to ROM" (`use_rom_dir`) is off. States are listed only when they're stored in the app folder (`save_state_location=internal_dir`); otherwise they sit with the saves. | Verified: melonDS source (SharedPreferencesSettingsRepository.kt), saves on a Thor |
 | eden | dev.eden.eden_emulator | `.../files/nand/user/save` | none | Fixed path. Switch emulators have no save states. | Verified: Eden source (package) |
 | eden_nightly | dev.eden.eden_emulator.nightly | `.../files/nand/user/save` | none | Fixed path. | Verified: Eden source, folders on a Thor |
@@ -68,3 +71,17 @@ folders exist.
   title's `content` folder out; saves and extdata are still backed up.
 - Dolphin's custom memory card or NAND locations set in its own settings
   aren't read.
+
+## Emulators that share a folder
+
+Two emulators can read the same folders: Azahar Plus and Lime3DS usually
+share one user folder. In one `now`, SaveScript backs up a set of folders
+once, under the first emulator in `ENABLED` that has it; the next one logs
+`skip <emu> same folder as <other>` and counts as unchanged. Each id keeps its
+own snapshots, so `list <emu>` and `restore <emu> <id>` work as before; new
+snapshots of the shared folder are under the first id, so restore them with
+that id (close the other emulator first: a restore stops only the one you
+name). Folders only count as the same when their `EXCLUDE_` lines match too.
+The watcher backs up one emulator at a time (the one you just closed), so
+there each id still gets its own snapshots. For that reason only Azahar Plus
+is enabled by default; the Lime3DS lines ship commented out.

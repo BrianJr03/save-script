@@ -39,7 +39,7 @@ AUTOSTART=
 
 # The emulators to back up, by id, separated by commas. Empty = every EMU_ line below.
 # A commented-out EMU_ line is not used even when its id is listed here.
-ENABLED=retroarch,ppsspp,ppssppduo,ppsspp_free,dolphin,duckstation,aethersx2,azahar,azaharplus,lime3ds,melonds,eden,eden_nightly
+ENABLED=retroarch,ppsspp,ppssppduo,ppsspp_free,dolphin,duckstation,aethersx2,azahar,azaharplus,melonds,eden,eden_nightly
 
 # One line per emulator:
 #   EMU_<id>="<package>|<saves>|<states>"
@@ -62,7 +62,10 @@ ENABLED=retroarch,ppsspp,ppssppduo,ppsspp_free,dolphin,duckstation,aethersx2,aza
 #   the user picked in the app). Internal storage is /data/media/0 (what apps
 #   see as /sdcard), SD cards are /storage/<uuid>. Ids use letters, digits and
 #   "_" only. Add your own lines and list the id in ENABLED.
-# Paths that don't exist are logged as "missing <emu> <path>" and skipped.
+# Paths that don't exist are logged as "missing <emu> <path>" and skipped. With
+# nothing to back up, an emulator whose package isn't installed is logged as
+# "missing <emu> not installed". When two emulators read the same folders, one
+# "now" backs them up once: the second logs "skip <emu> same folder as <other>".
 
 # RetroArch: savefile_directory / savestate_directory from retroarch.cfg,
 # else RetroArch/saves|states (source: RetroArch configuration.c,
@@ -100,10 +103,14 @@ EMU_aethersx2="xyz.aethersx2.android|/data/media/0/Android/data/xyz.aethersx2.an
 # snapshots. Game saves (title/.../data) and extdata stay in.
 EMU_azahar="org.azahar_emu.azahar|@azahar_saves|@azahar_states"
 EMU_azaharplus="io.github.azaharplus.android|@azahar_saves|@azahar_states"
-EMU_lime3ds="io.github.lime3ds.android|@azahar_saves|@azahar_states"
 EXCLUDE_azahar="Nintendo 3DS/*/*/title/*/*/content,00000000000000000000000000000000/title/*/*/content"
 EXCLUDE_azaharplus="Nintendo 3DS/*/*/title/*/*/content,00000000000000000000000000000000/title/*/*/content"
-EXCLUDE_lime3ds="Nintendo 3DS/*/*/title/*/*/content,00000000000000000000000000000000/title/*/*/content"
+# Lime3DS, an alternative to Azahar Plus: the two usually share one user folder (they did
+# on the user's Thor), so only Azahar Plus is on by default. To use Lime3DS, remove the #
+# from the next two lines and add lime3ds to ENABLED (in place of azaharplus if you only
+# use Lime3DS). With both listed and one folder, it's backed up once, under the first.
+#EMU_lime3ds="io.github.lime3ds.android|@azahar_saves|@azahar_states"
+#EXCLUDE_lime3ds="Nintendo 3DS/*/*/title/*/*/content,00000000000000000000000000000000/title/*/*/content"
 
 # melonDS: Android/data/<pkg>/files/saves, plus the sram_dir folder when
 # use_rom_dir is off; states only when save_state_location=internal_dir

@@ -444,19 +444,30 @@ snap_emu_body() {
   if ! resolve_emu "$emu"; then
     log "error $emu no usable EMU_$emu line"; return 1
   fi
-  : > "$W/srcs.all"; has_states=0
+  : > "$W/srcs.all"; : > "$W/miss"; has_states=0; res_err=0
   while IFS="$TAB" read -r kind st p; do
     case $st in
-      error) log "error $emu $p"; continue ;;
-      missing) [ $kind = saves ] || [ "$states_on" = 1 ] && log "missing $emu $p"; continue ;;
+      error) log "error $emu $p"; res_err=1; continue ;;
+      missing) [ $kind = saves ] || [ "$states_on" = 1 ] && printf '%s\n' "$p" >> "$W/miss"; continue ;;
     esac
     [ $kind = states ] && [ "$states_on" != 1 ] && continue
     [ $kind = states ] && has_states=1
     printf '%s\n' "${p#/}" >> "$W/srcs.all"
   done < "$W/resolved"
   LC_ALL=C sort -u "$W/srcs.all" | awk '{ for (i = 1; i <= n; i++) if (index($0, k[i] "/") == 1) next; k[++n] = $0; print }' > "$W/srcs"
-  if [ ! -s "$W/srcs" ]; then RESULT=missing; return 0; fi
+  if [ ! -s "$W/srcs" ] && not_installed "$PKG"; then log "missing $emu not installed"; RESULT=missing; return 0; fi
+  while IFS= read -r p; do log "missing $emu $p"; done < "$W/miss"
+  if [ ! -s "$W/srcs" ]; then
+    [ -s "$W/miss" ] || [ $res_err = 1 ] || log "missing $emu no save folder found"
+    RESULT=missing; return 0
+  fi
   build_excludes "$emu"
+  # Another emulator in this run already had the same folders (cmd_now keeps done.<emu>).
+  cat "$W/srcs" "$W/excl" > "$W/key"
+  for f in "$W"/done.*; do
+    [ -f "$f" ] && cmp -s "$W/key" "$f" || continue
+    log "skip $emu same folder as ${f##*/done.}"; rm -f "$W/key"; RESULT=skip; return 0
+  done
 
   dir=$R$DEST/$emu
   if ! mkdir -p "$dir" 2>/dev/null; then log "error $emu cannot write $DEST/$emu"; return 1; fi
@@ -521,6 +532,14 @@ snap_emu_body() {
   RESULT=backup; SNAP_ID=$id
 }
 
+# True when pm runs and does not list package $1.
+not_installed() {
+  out=$(pm path "$1" 2>/dev/null)
+  [ $? != 127 ] || return 1
+  case $out in *package:*) return 1 ;; esac
+  return 0
+}
+
 # versionName of package $1 from dumpsys, or nothing.
 installed_version() {
   dumpsys package "$1" 2>/dev/null | sed -n 's/.*versionName=\([^ ]*\).*/\1/p' | head -n 1 | tr -d '\r'
@@ -558,6 +577,8 @@ cmd_now() {
       unstable) bad_n=$((bad_n + 1)) ;;
       *) err_n=$((err_n + 1)) ;;
     esac
+    case $RESULT in backup|skip) [ -f "$W/key" ] && mv -f "$W/key" "$W/done.$e" ;; esac
+    rm -f "$W/key"
   done < "$W/emus"
   unlock_snap
   say "now: $done_n backed up, $skip_n unchanged, $miss_n missing, $bad_n unstable, $err_n failed"

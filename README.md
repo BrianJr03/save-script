@@ -153,8 +153,13 @@ See `savescript.conf.example`. Emulators are listed as
 `EMU_<id>="<package>|<saves>|<states>"`, and `docs/emulators.md` lists the default paths.
 
 An `@name` spec is filled in by `savescript_resolve.sh` at backup time from the folder you
-picked in the emulator. For Azahar, Azahar Plus and Lime3DS, installed games are left out of
-snapshots by default; only saves and extdata are kept.
+picked in the emulator. When two enabled emulators read the same folders (Azahar Plus and
+Lime3DS can), `now` backs them up once, under the first one in `ENABLED`, and logs
+`skip <emu> same folder as <other>` for the second. Only Azahar Plus is enabled by default.
+An emulator with nothing to back up is logged as `missing <emu> not installed`,
+`missing <emu> <path>` or `missing <emu> no save folder found`. For Azahar, Azahar Plus
+and Lime3DS, installed games are left out of snapshots by default; only saves and extdata
+are kept.
 
 To leave files out of an emulator's snapshots, add `EXCLUDE_<id>="<glob>,<glob>"`. Each glob
 is relative to that emulator's folders; a matching folder is left out with everything in it,
