@@ -126,11 +126,11 @@ enabled_emus() {
 emu_spec() {
   spec=$(conf_get "EMU_$1")
   [ -n "$spec" ] || return 1
-  PKG=${spec%%|*}
-  rest=${spec#*|}
+  PKG=${spec%%"|"*}
+  rest=${spec#*"|"}
   case $spec in *'|'*) ;; *) rest=- ;; esac
-  SAVES_SPEC=${rest%%|*}
-  case $rest in *'|'*) STATES_SPEC=${rest#*|} ;; *) STATES_SPEC=- ;; esac
+  SAVES_SPEC=${rest%%"|"*}
+  case $rest in *'|'*) STATES_SPEC=${rest#*"|"} ;; *) STATES_SPEC=- ;; esac
   case $PKG in ''|*[!A-Za-z0-9._]*) return 1 ;; esac
   return 0
 }
