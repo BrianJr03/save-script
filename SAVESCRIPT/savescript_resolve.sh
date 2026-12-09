@@ -272,3 +272,280 @@ sbr_retroarch_dir() {
 sb_res_retroarch_saves() { sbr_retroarch_dir "$1" savefile_directory saves; }
 
 sb_res_retroarch_states() { sbr_retroarch_dir "$1" savestate_directory states; }
+
+# ---- Game scanners (the games command) -------------------------------------
+#
+# sb_games_<name> <package> <saves|states> <folder> lists the units in one of an
+# emulator's save or state folders (a folder its EMU_ line resolves to), one per
+# line:
+#   <key><TAB><kind><TAB><device path>
+# kind is save, state, shared or card. A unit kept in several files or folders
+# gets one line per path, its main path first. Each file belongs to the unit
+# with the longest path above it; a file under none of them isn't listed. A
+# line "-<path>" (no tab) takes a path out of the unit around it. Keys are
+# exact text (title ids, game codes, file names); the games command skips a
+# line whose key has a tab, a "|" or both quote characters. "_shared" is
+# data that no one game owns; in a states folder its kind is state. Like the
+# resolvers, scanners read files as "$SB_ROOT/<path>", print device paths and
+# always return 0. Their helpers take and print SB_ROOT paths; sbr_unit and
+# sbr_cut take SB_ROOT off.
+#
+# sb_games_for <saves spec> prints the scanner name for an EMU_ line's <saves>
+# spec, or nothing (then each folder is one _shared unit).
+
+SBR_H='[0-9A-Fa-f]'
+SBR_H8=$SBR_H$SBR_H$SBR_H$SBR_H$SBR_H$SBR_H$SBR_H$SBR_H
+
+sb_games_for() {
+  _sbr_gn=
+  case $1 in
+    @*_saves) _sbr_gn=${1#@}; _sbr_gn=${_sbr_gn%_saves} ;;
+    */nand/user/save|*/nand/user/save/) _sbr_gn=switch ;;
+    */memcards|*/memcards/) _sbr_gn=memcards ;;
+  esac
+  [ -n "$_sbr_gn" ] && command -v "sb_games_$_sbr_gn" > /dev/null 2>&1 && echo "$_sbr_gn"
+  return 0
+}
+
+sbr_unit() { printf '%s\t%s\t%s\n' "$1" "$2" "${3#"${SB_ROOT:-}"}"; }
+
+sbr_cut() { printf '%s\n' "-${1#"${SB_ROOT:-}"}"; }
+
+# The _shared unit for folder $2 ($1 saves|states). An empty .nomedia marker
+# file isn't data, so it's left out.
+sbr_games_shared() {
+  if [ "$1" = states ]; then sbr_unit _shared state "$2"; else sbr_unit _shared shared "$2"; fi
+  [ -e "$2/.nomedia" ] && sbr_cut "$2/.nomedia"
+  return 0
+}
+
+sbr_lower_hex() { printf '%s\n' "$1" | tr ABCDEF abcdef; }
+
+# 8 hex digits to the 4 characters they spell, when those are capital letters
+# and digits (a Wii game code: 534d4e45 is SMNE). Fails otherwise.
+sbr_hex_code() {
+  case $1 in $SBR_H8) ;; *) return 1 ;; esac
+  _sbr_cs=$1 _sbr_co=
+  while [ -n "$_sbr_cs" ]; do
+    _sbr_cp=${_sbr_cs%"${_sbr_cs#??}"}
+    _sbr_cs=${_sbr_cs#??}
+    case $_sbr_cp in
+      3[0-9]|4[1-9A-Fa-f]|5[0-9Aa]) ;;
+      *) return 1 ;;
+    esac
+    _sbr_cn=$(( $(sbr_hexval "${_sbr_cp%?}") * 16 + $(sbr_hexval "${_sbr_cp#?}") ))
+    _sbr_co=$_sbr_co$(printf "\\$((_sbr_cn / 64))$((_sbr_cn / 8 % 8))$((_sbr_cn % 8))")
+  done
+  printf '%s\n' "$_sbr_co"
+}
+
+# ---- Dolphin ----
+# GC: the GCI files of a GCI folder (GC/<region>/Card A), one unit per game,
+# key = game code + maker code from the file's first 6 bytes (GM4E01); each raw
+# memory card (GC/*.raw but SRAM.raw) is a card. Wii: title/<high>/<low>/data
+# of disc games (00010000), channels (00010001) and disc games that save as a
+# channel (00010004: Mario Kart Wii), one unit per game, key = the game code its
+# low id spells (SMNE), else the low id. Installed content (title/*/*/content)
+# is left out. The rest of GC and Wii (SRAM.raw, shared2, system menu data) is
+# _shared. StateSaves: <game id>.sNN[.dtm] under the game's key (the Wii code
+# when that game has a Wii save folder), the rest (lastState.sav) _shared.
+sb_games_dolphin() {
+  case $2:${3##*/} in
+    saves:GC) sbr_games_gc "${SB_ROOT:-}$3" ;;
+    saves:Wii) sbr_games_wii "${SB_ROOT:-}$3" ;;
+    states:*) sbr_games_dolphin_states "${SB_ROOT:-}$3" ;;
+  esac
+  sbr_games_shared "$2" "${SB_ROOT:-}$3"
+}
+
+sbr_games_gc() {
+  for _sbr_gf in "$1"/*/*/*.gci; do
+    [ -f "$_sbr_gf" ] || continue
+    _sbr_gk=$(dd if="$_sbr_gf" bs=6 count=1 2>/dev/null)
+    case $_sbr_gk in
+      [0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z]) ;;
+      *) _sbr_gk=${_sbr_gf##*/} ;;
+    esac
+    sbr_unit "$_sbr_gk" save "$_sbr_gf"
+  done
+  for _sbr_gf in "$1"/*.raw; do
+    [ -f "$_sbr_gf" ] && [ "${_sbr_gf##*/}" != SRAM.raw ] && sbr_unit "${_sbr_gf##*/}" card "$_sbr_gf"
+  done
+  return 0
+}
+
+sbr_games_wii() {
+  for _sbr_wt in "$1"/title/*/*; do
+    [ -d "$_sbr_wt" ] || continue
+    [ -d "$_sbr_wt/content" ] && sbr_cut "$_sbr_wt/content"
+    case ${_sbr_wt%/*} in */00010000|*/00010001|*/00010004) ;; *) continue ;; esac
+    [ -d "$_sbr_wt/data" ] || continue
+    _sbr_wk=$(sbr_hex_code "${_sbr_wt##*/}") || _sbr_wk=${_sbr_wt##*/}
+    sbr_unit "$_sbr_wk" save "$_sbr_wt/data"
+  done
+  return 0
+}
+
+sbr_games_dolphin_states() {
+  _sbr_dw=' '
+  for _sbr_wt in "${1%/*}"/Wii/title/00010000/* "${1%/*}"/Wii/title/00010001/* \
+      "${1%/*}"/Wii/title/00010004/*; do
+    [ -d "$_sbr_wt/data" ] || continue
+    _sbr_wk=$(sbr_hex_code "${_sbr_wt##*/}") && _sbr_dw="$_sbr_dw$_sbr_wk "
+  done
+  for _sbr_sf in "$1"/*; do
+    [ -f "$_sbr_sf" ] || continue
+    _sbr_sn=${_sbr_sf##*/}
+    case $_sbr_sn in ?*.s[0-9][0-9]|?*.s[0-9][0-9].*) ;; *) continue ;; esac
+    _sbr_sk=${_sbr_sn%%.*}
+    case $_sbr_sk in [0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z]) ;; *) continue ;; esac
+    case $_sbr_dw in *" ${_sbr_sk%??} "*) _sbr_sk=${_sbr_sk%??} ;; esac
+    sbr_unit "$_sbr_sk" state "$_sbr_sf"
+  done
+  return 0
+}
+
+# ---- Azahar / Azahar Plus / Lime3DS ----
+# sdmc: "Nintendo 3DS/<id0>/<id1>/title/<high>/<low>/data", key = the title id
+# <high><low> (0004000000055d00). Extdata (extdata/00000000/<id>) joins the
+# title its id comes from (0000055D -> 0004000000055d00). CTGP-7's savefs and
+# CTGP-7savebak are key CTGP-7, the Mario Kart 64 port's eeprom.bin key MK64.
+# The rest of sdmc and nand (system saves, shared extdata) is _shared; the
+# resolver and EXCLUDE_ lines already leave out installed games and mods.
+# states: <TITLE ID>.<slot>.cst under the title's key.
+sb_games_azahar() {
+  case $2:${3##*/} in
+    saves:sdmc) sbr_games_3ds_sdmc "${SB_ROOT:-}$3" ;;
+    states:*)
+      for _sbr_af in "${SB_ROOT:-}$3"/*.cst; do
+        [ -f "$_sbr_af" ] || continue
+        _sbr_ak=${_sbr_af##*/}; _sbr_ak=${_sbr_ak%%.*}
+        case $_sbr_ak in $SBR_H8$SBR_H8) sbr_unit "$(sbr_lower_hex "$_sbr_ak")" state "$_sbr_af" ;; esac
+      done ;;
+  esac
+  sbr_games_shared "$2" "${SB_ROOT:-}$3"
+}
+
+sbr_games_3ds_sdmc() {
+  for _sbr_ad in "$1/Nintendo 3DS"/*/*/title/*/*/data; do
+    [ -d "$_sbr_ad" ] || continue
+    _sbr_al=${_sbr_ad%/data}
+    _sbr_ak=${_sbr_al%/*}; _sbr_ak=${_sbr_ak##*/}${_sbr_al##*/}
+    case $_sbr_ak in $SBR_H8$SBR_H8) sbr_unit "$(sbr_lower_hex "$_sbr_ak")" save "$_sbr_ad" ;; esac
+  done
+  for _sbr_ad in "$1/Nintendo 3DS"/*/*/extdata/00000000/*; do
+    [ -d "$_sbr_ad" ] || continue
+    _sbr_ak=$(sbr_lower_hex "${_sbr_ad##*/}")
+    case $_sbr_ak in
+      00$SBR_H$SBR_H$SBR_H$SBR_H$SBR_H$SBR_H) sbr_unit "00040000${_sbr_ak#00}00" save "$_sbr_ad" ;;
+      *) sbr_unit "extdata-$_sbr_ak" save "$_sbr_ad" ;;
+    esac
+  done
+  [ -d "$1/CTGP-7/savefs" ] && sbr_unit CTGP-7 save "$1/CTGP-7/savefs"
+  [ -d "$1/CTGP-7savebak" ] && sbr_unit CTGP-7 save "$1/CTGP-7savebak"
+  [ -f "$1/3ds/MK64/eeprom.bin" ] && sbr_unit MK64 save "$1/3ds/MK64/eeprom.bin"
+  return 0
+}
+
+# ---- PPSSPP ----
+# SAVEDATA/<game id><suffix> folders (ULUS10041DATA00, ULUS10041SYSDATA), key =
+# the 9-character game id, else the folder name. A game's SYSDATA folders come
+# after its others, so its main path is a save folder. PPSSPP_STATE:
+# <game id>_<version>_<slot>.ppst (and .jpg) under the game's key.
+sb_games_ppsspp() {
+  if [ "$2" = saves ]; then
+    sbr_games_psp_dirs "${SB_ROOT:-}$3" 1
+    sbr_games_psp_dirs "${SB_ROOT:-}$3" 2
+  else
+    for _sbr_pf in "${SB_ROOT:-}$3"/*; do
+      [ -f "$_sbr_pf" ] || continue
+      _sbr_pn=${_sbr_pf##*/}
+      case $_sbr_pn in
+        [A-Z][A-Z][A-Z][A-Z][0-9][0-9][0-9][0-9][0-9]_*) sbr_unit "${_sbr_pn%%_*}" state "$_sbr_pf" ;;
+      esac
+    done
+  fi
+  sbr_games_shared "$2" "${SB_ROOT:-}$3"
+}
+
+# $1 SAVEDATA, $2 1 (folders but SYSDATA) or 2 (SYSDATA folders).
+sbr_games_psp_dirs() {
+  for _sbr_pd in "$1"/*; do
+    [ -d "$_sbr_pd" ] || continue
+    _sbr_pn=${_sbr_pd##*/}
+    case $_sbr_pn in *SYSDATA) _sbr_ps=2 ;; *) _sbr_ps=1 ;; esac
+    [ "$_sbr_ps" = "$2" ] || continue
+    case $_sbr_pn in
+      [A-Z][A-Z][A-Z][A-Z][0-9][0-9][0-9][0-9][0-9]*) sbr_unit "${_sbr_pn%"${_sbr_pn#?????????}"}" save "$_sbr_pd" ;;
+      *) sbr_unit "$_sbr_pn" save "$_sbr_pd" ;;
+    esac
+  done
+  return 0
+}
+
+# ---- RetroArch ----
+# Files in the save or state folder and in its core folders (sorted by core:
+# mGBA/<name>.srm), key = the path inside the folder without the extension
+# (mGBA/Super Metroid (USA)). <name>.state* files (.state1, .state.auto,
+# .state1.png) are states of <name>. Anything deeper (a core's own folders) is
+# _shared.
+sb_games_retroarch() {
+  _sbr_rd=${SB_ROOT:-}$3
+  for _sbr_rf in "$_sbr_rd"/* "$_sbr_rd"/*/*; do
+    [ -f "$_sbr_rf" ] || continue
+    _sbr_rb=${_sbr_rf##*/}
+    _sbr_rk=${_sbr_rf#"$_sbr_rd"/}; _sbr_rk=${_sbr_rk%"$_sbr_rb"}
+    if [ "$2" = states ]; then _sbr_rt=state; else _sbr_rt=save; fi
+    case $_sbr_rb in
+      ?*.state*) _sbr_rt=state; _sbr_rb=${_sbr_rb%.state*} ;;
+      ?*.*) _sbr_rb=${_sbr_rb%.*} ;;
+    esac
+    sbr_unit "$_sbr_rk$_sbr_rb" "$_sbr_rt" "$_sbr_rf"
+  done
+  sbr_games_shared "$2" "$_sbr_rd"
+}
+
+# ---- melonDS ----
+# <name>.sav, key <name>; states <name>.mlN (and their screenshots) next to the
+# saves or in the state folder. Nothing else is listed: the custom save folder
+# can be the ROM folder.
+sb_games_melonds() {
+  for _sbr_mf in "${SB_ROOT:-}$3"/*; do
+    [ -f "$_sbr_mf" ] || continue
+    _sbr_mb=${_sbr_mf##*/}
+    case $2:$_sbr_mb in
+      saves:?*.sav) sbr_unit "${_sbr_mb%.sav}" save "$_sbr_mf" ;;
+      *:?*.ml[0-9]*) sbr_unit "${_sbr_mb%.ml[0-9]*}" state "$_sbr_mf" ;;
+    esac
+  done
+  return 0
+}
+
+# ---- Memory card folders (NetherSX2 / AetherSX2, DuckStation) ----
+# Every card (file, or folder for a folder card) is a card unit keyed by its
+# name; a card holds many games. States are keyed by the game's serial:
+# "SLUS-21274 (BAD71B2D).01.p2s" and DuckStation's "SCUS-94163_1.sav" give
+# SLUS-21274 and SCUS-94163.
+sb_games_memcards() {
+  for _sbr_cf in "${SB_ROOT:-}$3"/*; do
+    [ -e "$_sbr_cf" ] || continue
+    _sbr_ck=${_sbr_cf##*/}
+    if [ "$2" = saves ]; then sbr_unit "$_sbr_ck" card "$_sbr_cf"; continue; fi
+    [ -f "$_sbr_cf" ] || continue
+    _sbr_ck=${_sbr_ck%%.*}; _sbr_ck=${_sbr_ck%%" ("*}
+    case $_sbr_ck in ?*_[0-9]|?*_[0-9][0-9]|?*_resume) _sbr_ck=${_sbr_ck%_*} ;; esac
+    sbr_unit "$_sbr_ck" state "$_sbr_cf"
+  done
+  sbr_games_shared "$2" "${SB_ROOT:-}$3"
+}
+
+# ---- Switch (Eden, Citron, Sudachi, yuzu) ----
+# nand/user/save/<save type>/<user id>/<title id>: key = the title id, every
+# user's folder for it in the one unit. The rest is _shared.
+sb_games_switch() {
+  for _sbr_xd in "${SB_ROOT:-}$3"/*/*/*; do
+    [ -d "$_sbr_xd" ] || continue
+    case ${_sbr_xd##*/} in $SBR_H8$SBR_H8) sbr_unit "${_sbr_xd##*/}" save "$_sbr_xd" ;; esac
+  done
+  sbr_games_shared "$2" "${SB_ROOT:-}$3"
+}

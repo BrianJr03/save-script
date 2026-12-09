@@ -7,6 +7,7 @@
 #                      reason is manual (default), close or interval (the watcher's)
 #   list [emu]         write savescript_list.txt: one SNAP line per snapshot
 #   report             write savescript_report.txt: config, tools, paths, last log lines
+#   games [emu|all]    write savescript_games.txt: each emulator's games (savescript_games.sh)
 #   restore <emu> <id> put a snapshot back (savescript_restore.sh)
 #   prune [emu|all]    apply KEEP, KEEP_DAILY and the pre-restore rule (savescript_restore.sh)
 #   start              start the background watcher (savescript_watch.sh), replacing a running one
@@ -691,6 +692,12 @@ need_service_lib() {
   return 1
 }
 
+# Sources $1 from this folder for command $2.
+need_lib() {
+  [ -r "$HERE/$1" ] && . "$HERE/$1" && return 0
+  log "error $2 needs $1"; say "$2 failed: $1 is missing from $HERE"; return 1
+}
+
 need_restore_lib() {
   have_restore_lib && return 0
   log "error $1 needs savescript_restore.sh"
@@ -718,16 +725,17 @@ main() {
   # Tests only: a /proc/<pid> entry under SB_ROOT, so lock owners look alive.
   [ "${SB_FAKE_PROC:-0}" = 1 ] && mkdir -p "$R$PROC/$$"
   load_conf
-  case $1 in list|report|restore|prune|now|start|stop|autostart|uninstall) note_dead_watcher ;; esac
+  case $1 in list|report|games|restore|prune|now|start|stop|autostart|uninstall) note_dead_watcher ;; esac
   case $1 in
     list) cmd_list "$2" ;;
     report) detect_tools; cmd_report ;;
+    games) detect_tools; need_lib savescript_games.sh games && cmd_games "$2" ;;
     restore) detect_tools; need_restore_lib restore && cmd_restore "$2" "$3" ;;
     prune) need_restore_lib prune && cmd_prune "$2" ;;
     now) detect_tools; cmd_now "$2" "$3" ;;
     start|stop|uninstall) detect_tools; need_service_lib "$1" && "cmd_$1" ;;
     autostart) detect_tools; need_service_lib autostart && cmd_autostart "$2" ;;
-    *) echo "usage: savescript_ctl.sh now [emu|all] [reason] | list [emu] | report | restore <emu> <id> | prune [emu|all] | start | stop | autostart on|off | uninstall"; return 2 ;;
+    *) echo "usage: savescript_ctl.sh now [emu|all] [reason] | list [emu] | report | games [emu|all] | restore <emu> <id> | prune [emu|all] | start | stop | autostart on|off | uninstall"; return 2 ;;
   esac
   rc=$?
   trim_log

@@ -49,12 +49,42 @@ lines of the log.
 | `now [emu\|all] [reason]` | Snapshot the enabled emulators (or one). Skips an emulator whose files did not change (a file with the same content counts as unchanged, even if its modified time differs). If files change while they are being copied, it waits `SETTLE` seconds and tries once more, then keeps the previous snapshot. |
 | `list [emu]` | Write `savescript_list.txt`, one line per snapshot: `SNAP <emu> <id> <unix-time> <bytes> <files> <emu-version> <has-states 0\|1>` |
 | `report` | Write `savescript_report.txt` |
+| `games [emu\|all]` | Write `savescript_games.txt`, the games each emulator has saves for. See [Games list](#games-list). |
 | `restore <emu> <id>` | Put a snapshot back. See [Restore](#restore). |
 | `prune [emu\|all]` | Delete old snapshots by the retention rules below. `now` also prunes an emulator after each new snapshot. |
 | `start` | Start the watcher. See [Watcher](#watcher). |
 | `stop` | Stop the watcher |
 | `autostart on\|off` | Add or remove the watcher's line in `/data/boot_start.sh` |
 | `uninstall` | Stop the watcher, turn autostart off and delete `/data/local/tmp/savescript`. Your backups in `DEST` and this folder are never touched. |
+
+## Games list
+
+`sh savescript_ctl.sh games [emu|all]` writes `savescript_games.txt` next to the script
+(a new file each time, renamed over the old one). It only reads; nothing is backed up or
+changed. `all` (the default) lists the enabled emulators. Every line is tab separated:
+
+    GAMES   <unix time>  <SaveScript version>
+    EMU     <emu> <scanned|not_installed|no_folder|disabled>
+    GAME    <emu> <key> <kind> <bytes> <modified> <path> <name or ->
+
+- One `EMU` line per `EMU_` line in the config, before that emulator's games. `disabled`
+  means it isn't in `ENABLED` and wasn't scanned; `no_folder` means none of its folders
+  exist yet.
+- `key` names the game: a title id or game code (`0004000000055d00`, `SMNE`, `ULUS10041`),
+  or a file name (`mGBA/Super Metroid (USA)`). It never has a tab, a `|` or both kinds of
+  quote; a game whose key would is left out and logged.
+- `kind` is `save`, `state` (save states, each game's on separate lines with the same key),
+  `card` (a memory card file, which holds many games) or `shared` (data no one game owns).
+  Shared data is one entry per emulator with the key `_shared`; shared states use
+  `_shared` too.
+- `bytes` is the total size of the game's files, `modified` the newest one's time, `path`
+  its main save folder or file, `name` its title (UTF-8) where SaveScript can read one: the
+  Wii save banner, the GameCube save comment, the 3DS extdata icon, PSP `PARAM.SFO`, or the
+  file name for RetroArch and melonDS. Japanese GameCube saves, PS2 cards and Switch saves
+  show `-`.
+
+Files left out by `EXCLUDE_` lines and Azahar's save-only rules are never listed, and neither
+is installed Wii content. `docs/emulators.md` lists each emulator's keys.
 
 ## Where snapshots go
 
