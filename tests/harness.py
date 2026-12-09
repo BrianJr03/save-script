@@ -201,9 +201,16 @@ exec "{REAL_TAR}" "$@"
         env.update(self.extra_env)
         return env
 
-    def run(self, *args):
-        return subprocess.run([SHELL, os.path.join(self.here, "savescript_ctl.sh"), *args],
+    def run(self, *args, folder=None):
+        """Runs savescript_ctl.sh from this device's script folder, or from 'folder'."""
+        return subprocess.run([SHELL, os.path.join(folder or self.here, "savescript_ctl.sh"), *args],
                               env=self.env(), capture_output=True, text=True, timeout=120)
+
+    def other_folder(self, name="other"):
+        """A second copy of SAVESCRIPT/ (another version or install location)."""
+        path = os.path.join(self.tmp, name)
+        shutil.copytree(PACKAGE, path)
+        return path
 
     def read(self, path):
         try:
@@ -220,6 +227,9 @@ exec "{REAL_TAR}" "$@"
 
     def status(self):
         return status_parse(self.read(os.path.join(self.here, "savescript_status.txt")))
+
+    def status_in(self, folder):
+        return status_parse(self.read(os.path.join(folder, "savescript_status.txt")))
 
     def list_lines(self):
         return self.read(os.path.join(self.here, "savescript_list.txt")).splitlines()
