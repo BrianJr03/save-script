@@ -151,6 +151,29 @@ def test_config_reread_only_when_changed(saves):
     assert len(saves.wait_log(r"watch config ", timeout=0)) == 2
 
 
+def same_size_edit(device):
+    """Enables fake in place of none: same size, and the old mtime put back."""
+    path = os.path.join(device.here, "savescript.conf")
+    st = os.stat(path)
+    conf(device, extra="ENABLED=fake\n")
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
+    assert os.path.getsize(path) == st.st_size
+
+
+@pytest.mark.parametrize("tool", ["md5sum", "cksum"])
+def test_config_edit_with_same_size_and_mtime_is_reread(saves, tool):
+    if tool == "cksum":
+        saves.shim("md5sum", "exit 127\n")  # no md5sum: the checksum comes from cksum
+    conf(saves, extra="ENABLED=none\n")
+    open_app(saves)
+    start(saves)
+    assert saves.wait_log(r"watch: watching none")
+    time.sleep(0.5)
+    same_size_edit(saves)
+    assert saves.wait_log(r"watch config ", count=2), saves.log()
+    assert saves.wait_log(r" open fake$"), saves.log()
+
+
 # ---- boot ----
 
 def test_waits_for_boot_completed(saves):

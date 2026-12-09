@@ -40,12 +40,16 @@ pick_here() {
   if [ -n "$h" ] && [ -r "$h/savescript_ctl.sh" ]; then set_here "$h"; else set_here "$RUND"; fi
 }
 
-# Reloads the config when the folder, the file, its mtime or its size changed.
+# Reloads the config when the folder, the file, its mtime, its size or its checksum
+# changed. Saving through shared storage can leave the mtime as it was, so an edit that
+# keeps the size is only seen by the checksum (md5sum, else cksum).
 reload_conf() {
   pick_here
   pick_conf
   m=$(stat -c %Y "$CONFF" 2>/dev/null || stat -f %m "$CONFF" 2>/dev/null)
-  key="$CONFF $m $(wc -c < "$CONFF" 2>/dev/null)"
+  csum=
+  [ -n "$CONFF" ] && csum=$(md5sum < "$CONFF" 2>/dev/null || cksum < "$CONFF" 2>/dev/null)
+  key="$CONFF $m $(wc -c < "$CONFF" 2>/dev/null) $csum"
   [ "$key" = "$CONF_KEY" ] && return 0
   CONF_KEY=$key
   load_conf
