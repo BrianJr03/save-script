@@ -126,6 +126,13 @@ n=$(cat "{count}" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "{count}"
 exec "{REAL_TAR}" "$@"
 ''')
 
+    def passthrough(self, *names):
+        """Shims that log each call with its arguments, then run the real tool (if any)."""
+        for name in names:
+            real = shutil.which(name)
+            if real:
+                self.shim(name, f'exec "{real}" "$@"\n')
+
     def no_tar(self):
         self.shim("tar", "exit 127\n")
 

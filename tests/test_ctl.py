@@ -3,6 +3,8 @@ import os
 import re
 import time
 
+import pytest
+
 from harness import RUN, SHELL, status_parse
 
 LOG_TIME = r"\d{2}-\d{2} \d{2}:\d{2}:\d{2}"
@@ -448,6 +450,28 @@ def test_exclude_in_folder_fallback(device):
     found = sorted(os.path.relpath(os.path.join(d, f), base)
                    for d, _, files in os.walk(base) for f in files)
     assert found == KEPT
+
+
+@pytest.mark.parametrize("fmt", ["tgz", "dir"])
+def test_excluded_files_are_never_walked_or_read(device, fmt):
+    _excluded_tree(device)
+    if fmt == "dir":
+        device.no_tar()
+    device.passthrough("stat", "md5sum", "sha1sum", "cp")
+    # A folder nobody may enter: reading it would fail the copy (or show in the log).
+    locked = device.dev("/data/media/0/Fake/saves/cache/locked")
+    device.put("/data/media/0/Fake/saves/cache/locked/secret.bin", "s")
+    os.chmod(locked, 0)
+    try:
+        assert device.run("now").returncode == 0, device.log()
+    finally:
+        os.chmod(locked, 0o755)
+    snap = device.snaps("fake")[0]
+    assert [row[-1] for row in device.meta("fake", snap)[1]] == KEPT
+    walked = [c for c in device.shim_calls() if c.split(" ")[0] in ("stat", "md5sum", "sha1sum", "cp")]
+    assert any("keep.srm" in c for c in walked), walked
+    for name in ("cache", "big.bin", "secret.bin", "x.tmp", "content/game.app"):
+        assert not [c for c in walked if name in c], (name, walked)
 
 
 def test_exclude_shown_in_report(device):

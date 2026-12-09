@@ -165,7 +165,8 @@ folder, installed games still excluded.
 
 To leave files out of an emulator's snapshots, add `EXCLUDE_<id>="<glob>,<glob>"`. Each glob
 is relative to that emulator's folders; a matching folder is left out with everything in it,
-and `*` matches any text, `/` included. Excluded files never count as a change.
+and `*` matches any text, `/` included. Excluded files are never read and never count as a
+change.
 
 ## Tests
 
