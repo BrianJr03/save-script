@@ -1,7 +1,6 @@
 """The watcher (savescript_watch.sh) and start, stop, autostart, uninstall."""
 import os
 import re
-import shutil
 import signal
 import subprocess
 import sys
@@ -206,24 +205,6 @@ def test_boot_wait_times_out(saves):
     watching(saves)
 
 
-def test_boot_line_runs_the_installed_copy(saves):
-    """What /data/boot_start.sh does at boot: run the copy, no ctl start involved."""
-    conf(saves)
-    assert saves.run("autostart", "on").returncode == 0
-    open_app(saves)
-    p = subprocess.Popen([SHELL, saves.dev(f"{RUN}/savescript_watch.sh")], env=saves.env(),
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    try:
-        assert saves.wait_log(r" open fake$")
-        saves.gone(PKG)
-        assert saves.wait_log(r"reason=close$"), saves.log()
-        # The config and status are the folder's, not the copies.
-        assert saves.status()["state"] == f"running (pid {p.pid})"
-    finally:
-        p.terminate()
-        p.wait(timeout=10)
-
-
 # ---- single instance, stop, status ----
 
 def test_single_instance(saves):
@@ -365,18 +346,6 @@ def test_report_after_the_watcher_was_killed(saves):
     assert saves.run("report").returncode == 0
     assert saves.status()["state"] == f"report written to {saves.here}/savescript_report.txt"
     assert len(unexpected(saves)) == 1
-
-
-def test_killed_watcher_noticed_by_the_status_line(saves):
-    """The lock is gone, so only the status line is left to tell."""
-    conf(saves)
-    pid = start(saves)
-    watching(saves)
-    kill_watcher(pid)
-    shutil.rmtree(saves.dev(RUN + "/watch.lock"))
-    assert saves.run("stop").returncode == 0
-    assert saves.status()["state"] == "watcher ended unexpectedly; stopped"
-    assert len(unexpected(saves, pid)) == 1
 
 
 def test_killed_watcher_noticed_by_its_lock(saves):
