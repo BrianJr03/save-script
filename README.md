@@ -64,6 +64,10 @@ exFAT SD card. When `tar` or `gzip` is missing, a snapshot is a plain folder ins
 See `savescript.conf.example`. Emulators are listed as
 `EMU_<id>="<package>|<saves>|<states>"`, and `docs/emulators.md` lists the default paths.
 
+An `@name` spec is filled in by `savescript_resolve.sh` at backup time from the folder you
+picked in the emulator. For Azahar, Azahar Plus and Lime3DS, installed games are left out of
+snapshots by default; only saves and extdata are kept.
+
 To leave files out of an emulator's snapshots, add `EXCLUDE_<id>="<glob>,<glob>"`. Each glob
 is relative to that emulator's folders; a matching folder is left out with everything in it,
 and `*` matches any text, `/` included. Excluded files never count as a change.

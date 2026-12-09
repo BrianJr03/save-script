@@ -222,6 +222,7 @@ def test_example_used_without_conf(device):
 
 
 def test_resolver_hook(device):
+    os.remove(os.path.join(device.here, "savescript_resolve.sh"))
     device.conf('SETTLE=0\nEMU_fake="com.example.fake|@fake|-"\n')
     # A stand-in resolver for this test only (the real one ships separately).
     with open(os.path.join(device.here, "savescript_resolve.sh"), "w") as f:
@@ -236,6 +237,7 @@ def test_resolver_hook(device):
 
 def test_resolver_absent_is_logged(device):
     device.conf('EMU_fake="com.example.fake|@fake|-"\n')
+    os.remove(os.path.join(device.here, "savescript_resolve.sh"))
     device.run("now")
     assert "error fake no savescript_resolve.sh for @fake" in device.log()
 
