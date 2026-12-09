@@ -233,6 +233,13 @@ Mario Kart 64 port's save and the system saves. Installed games, homebrew, mods 
 LayeredFS folders are left out (`docs/emulators.md` lists them). Set `AZAHAR_FULL_SDMC=1`
 to back up their whole `sdmc` folder, installed games still excluded.
 
+SaveScript only backs up and restores folders in internal storage (`/data/media/0`), on an
+SD card (`/storage/<uuid>`) or in the emulator's own private folder (`/data/data/<package>`).
+Links are followed before that check, and `.` or `..` in a path isn't allowed. Any other path
+in an `EMU_` line or from a resolver is logged as `error <emu> path not allowed <path>` and
+skipped, so a changed `savescript.conf` can't make root copy another app's data or write
+outside the save folders.
+
 To leave files out of an emulator's snapshots, add `EXCLUDE_<id>="<glob>,<glob>"`. Each glob
 is relative to that emulator's folders; a matching folder is left out with everything in it,
 and `*` matches any text, `/` included. Excluded files are never read and never count as a

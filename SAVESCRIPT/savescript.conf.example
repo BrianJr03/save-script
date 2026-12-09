@@ -86,6 +86,10 @@ ENABLED=retroarch,ppsspp,ppssppduo,ppsspp_free,dolphin,duckstation,aethersx2,aza
 #   the user picked in the app). Internal storage is /data/media/0 (what apps
 #   see as /sdcard), SD cards are /storage/<uuid>. Ids use letters, digits and
 #   "_" only. Add your own lines and list the id in ENABLED.
+# A save or state path must be in internal storage (/data/media/0/...), on an SD card
+# (/storage/<uuid>/...) or in that emulator's own folder (/data/data/<package>/...),
+# with links followed first; anything else is logged as "error <emu> path not allowed
+# <path>" and never backed up or restored to.
 # Paths that don't exist are logged as "missing <emu> <path>" and skipped. With
 # nothing to back up, an emulator whose package isn't installed is logged as
 # "missing <emu> not installed". When two emulators read the same folders, one

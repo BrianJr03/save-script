@@ -278,6 +278,33 @@ spec_paths() {
   esac
 }
 
+# The real device path of $1: links resolved in the part that exists (cd, pwd -P). Fails
+# when the rest has a link (even a dangling one) or the path can't be resolved.
+real_path() {
+  [ -n "${RREAL+x}" ] || RREAL=$([ -n "$R" ] && cd "$R" && pwd -P)
+  rp_q=$1; rp_rest=
+  while [ -n "$rp_q" ] && [ ! -d "$R$rp_q" ]; do
+    [ -L "$R$rp_q" ] && return 1
+    rp_rest=/${rp_q##*/}$rp_rest; rp_q=${rp_q%/*}
+  done
+  rp_q=$(cd "$R${rp_q:-/}" 2>/dev/null && pwd -P) || return 1
+  rp_q=${rp_q#"$RREAL"}
+  printf '%s\n' "${rp_q%/}$rp_rest"
+}
+
+# True when real device path $1 is a place SaveScript may back up and restore for package
+# $2: internal storage, an SD card, or that package's own private folder.
+path_allowed() {
+  case $1 in
+    /data/media/0/?*|/data/data/"$2"/?*) return 0 ;;
+    /storage/?*/?*)
+      v=${1#/storage/}; v=${v%%/*}
+      case $v in emulated|self|*[!0-9A-Fa-f-]*) return 1 ;; esac
+      return 0 ;;
+  esac
+  return 1
+}
+
 # $1 emu -> $W/resolved, lines "<saves|states>\t<ok|missing|error|exclude>\t<path or message>".
 # A resolver line "-<path>" names a file or folder to leave out (exclude).
 resolve_emu() {
@@ -298,9 +325,13 @@ resolve_emu() {
         /*) st= ;;
         *) printf '%s\terror\tnot absolute: %s\n' $kind "$p" >> "$W/resolved"; continue ;;
       esac
-      case $p in *'/../'*|*/..|*'/./'*|*/.) printf '%s\terror\tbad path: %s\n' $kind "$p" >> "$W/resolved"; continue ;; esac
+      case $p in *'/../'*|*/..|*'/./'*|*/.) printf '%s\terror\tpath not allowed %s\n' $kind "$p" >> "$W/resolved"; continue ;; esac
       rp=$(read_path "$p")
       if [ -z "$st" ]; then
+        # Only internal storage, an SD card or this package's own folder, links resolved.
+        if ! ap=$(real_path "$rp") || ! path_allowed "$ap" "$PKG"; then
+          printf '%s\terror\tpath not allowed %s\n' $kind "$p" >> "$W/resolved"; continue
+        fi
         case $dest_r/ in "$rp"/*) printf '%s\terror\tDEST is inside %s\n' $kind "$p" >> "$W/resolved"; continue ;; esac
         if [ -e "$R$rp" ]; then st=ok; else st=missing; fi
       fi

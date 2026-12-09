@@ -93,8 +93,16 @@ restore_roots() {
   resolve_emu "$1" || return 1
   : > "$W/roots.all"
   while IFS="$TAB" read -r kind st p; do
-    case $st in error|exclude) continue ;; esac
+    case $st in
+      error) log "error $1 $p"; continue ;;
+      exclude) continue ;;
+    esac
     [ "$kind" = states ] && [ "$2" != 1 ] && continue
+    # resolve_emu already refused other places; checked again here, as these are the
+    # folders a restore writes to.
+    if ! ap=$(real_path "$p") || ! path_allowed "$ap" "$PKG"; then
+      log "error $1 path not allowed $p"; continue
+    fi
     printf '%s\n' "${p#/}" >> "$W/roots.all"
   done < "$W/resolved"
   LC_ALL=C sort -u "$W/roots.all" > "$W/roots"
