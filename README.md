@@ -46,7 +46,7 @@ lines of the log.
 
 | Command | What it does |
 |---|---|
-| `now [emu\|all] [reason]` | Snapshot the enabled emulators (or one). Skips an emulator whose files did not change. If files change while they are being copied, it waits `SETTLE` seconds and tries once more, then keeps the previous snapshot. |
+| `now [emu\|all] [reason]` | Snapshot the enabled emulators (or one). Skips an emulator whose files did not change (a file with the same content counts as unchanged, even if its modified time differs). If files change while they are being copied, it waits `SETTLE` seconds and tries once more, then keeps the previous snapshot. |
 | `list [emu]` | Write `savescript_list.txt`, one line per snapshot: `SNAP <emu> <id> <unix-time> <bytes> <files> <emu-version> <has-states 0\|1>` |
 | `report` | Write `savescript_report.txt` |
 | `restore <emu> <id>` | Put a snapshot back. See [Restore](#restore). |
@@ -77,7 +77,8 @@ were added after the snapshot are left alone. It needs `savescript_restore.sh` n
 2. The emulator is force-stopped. If it is still running after 10 seconds, nothing changes.
 3. A pre-restore snapshot (id ending in `-prerestore`) is taken of the current files, even
    if nothing changed since the last one. If it fails, nothing changes.
-4. The files are copied into place. New files and folders get the owner, permissions and
+4. The files are copied into place and keep their modified times from the snapshot, so
+   the next backup sees nothing new. New files and folders get the owner, permissions and
    SELinux label of the folder they go into (`chcon`, or `restorecon` when `chcon` is
    missing); replaced files keep their permissions. On an SD card (exFAT) there are no
    owners or labels, so this step is skipped.

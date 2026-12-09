@@ -94,6 +94,61 @@ def test_restore_keeps_files_added_later(saves):
     assert read(saves, f"{SAVES}/newer.srm") == "n"
 
 
+OLD = 1700000000  # an mtime well before any restore
+
+
+def old_saves(device):
+    device.put(f"{SAVES}/game one.srm", "save-1", mtime=OLD)
+    device.put(f"{SAVES}/sub/game2.srm", "save-2", mtime=OLD + 60)
+
+
+def test_restore_keeps_mtimes_and_next_now_skips(saves):
+    old_saves(saves)
+    saves.run("now")
+    snap = first_snap(saves)
+    assert saves.run("restore", "fake", snap).returncode == 0, saves.log()
+    assert int(os.stat(saves.dev(f"{SAVES}/game one.srm")).st_mtime) == OLD
+    assert int(os.stat(saves.dev(f"{SAVES}/sub/game2.srm")).st_mtime) == OLD + 60
+    pre = RESTORE_RE.match(saves.log_lines()[-1]).group(2)
+    assert saves.run("now").returncode == 0
+    assert saves.log_lines()[-1].endswith("skip fake unchanged")
+    assert saves.snaps("fake") == sorted([snap, pre])
+    assert saves.status()["state"].startswith("now: 0 backed up, 1 unchanged")
+
+
+def test_restore_of_older_content_gets_its_mtime(saves):
+    old_saves(saves)
+    saves.run("now")
+    snap = first_snap(saves)
+    saves.put(f"{SAVES}/game one.srm", "edited")
+    assert saves.run("restore", "fake", snap).returncode == 0
+    assert read(saves, f"{SAVES}/game one.srm") == "save-1"
+    assert int(os.stat(saves.dev(f"{SAVES}/game one.srm")).st_mtime) == OLD
+
+
+def test_edit_after_restore_is_backed_up(saves):
+    old_saves(saves)
+    saves.run("now")
+    snap = first_snap(saves)
+    saves.run("restore", "fake", snap)
+    time.sleep(1.1)
+    saves.put(f"{SAVES}/game one.srm", "played")
+    saves.run("now")
+    m = re.search(r"backup fake snap=\S+ files=2 changed=1 ", saves.log_lines()[-1])
+    assert m, saves.log_lines()[-1]
+    assert len(saves.snaps("fake")) == 3
+
+
+def test_tarless_restore_keeps_mtimes(saves):
+    saves.no_tar()
+    old_saves(saves)
+    saves.run("now")
+    snap = first_snap(saves)
+    saves.put(f"{SAVES}/game one.srm", "edited")
+    assert saves.run("restore", "fake", snap).returncode == 0, saves.log()
+    assert int(os.stat(saves.dev(f"{SAVES}/game one.srm")).st_mtime) == OLD
+
+
 UNSAFE = {
     "dotdot": [("data/media/0/Fake/saves/../../../evil", "file", "x")],
     "absolute": [("/data/evil", "file", "x")],
