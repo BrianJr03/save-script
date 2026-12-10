@@ -23,7 +23,7 @@ REAL_TAR = shutil.which("tar")
 REAL_LS = shutil.which("ls")
 REAL_CHMOD = shutil.which("chmod")
 
-SHIM_NAMES = ("am", "dumpsys", "pidof", "getprop", "chown", "chmod", "chcon", "restorecon", "input", "pm")
+SHIM_NAMES = ("am", "dumpsys", "pidof", "getprop", "chown", "chmod", "chcon", "restorecon", "input", "pm", "ps")
 
 # dumpsys prints "versionName=<v>" from $SB_ROOT/../dumpsys/<package>, if that file exists.
 SHIM_BODY = {
@@ -52,6 +52,20 @@ SHIM_BODY = {
              '  if [ -e "$p.linger" ]; then rm -f "$p.linger"; [ -e "$SB_ROOT/../stubborn" ] || rm -f "$p"; fi\n'
              'fi\n'
              'echo "pidof-> ${out:-none}" >> "$SB_SHIMLOG"\n[ -n "$out" ] && echo "$out"\n',
+    # ps (-A -o PID,NAME) lists "<pid> <name>" for each pid in each $SB_ROOT/../pids/<name>
+    # file. A <name>.seq file of a name with a ":" (a package's other process; pidof steps
+    # the package's own) answers like pidof's, one line per call.
+    "ps": 'echo "  PID NAME"\n'
+          'for f in "$SB_ROOT/../pids"/*; do\n'
+          '  [ -f "$f" ] || continue; n=${f##*/}\n'
+          '  case $n in\n'
+          '    *:*.seq) n=${n%.seq}; line=$(head -n 1 "$f"); tail -n +2 "$f" > "$f.tmp"; mv -f "$f.tmp" "$f"\n'
+          '      case $line in *" "*) out=${line%% *}; mkdir -p "$SB_ROOT/proc/$out"\n'
+          '        echo "${line#* }" > "$SB_ROOT/proc/$out/oom_score_adj"; echo "$out $n" ;; esac ;;\n'
+          '    *.seq|*.linger|*.tmp) ;;\n'
+          '    *) while read -r pid; do [ -n "$pid" ] && echo "$pid $n"; done < "$f" ;;\n'
+          '  esac\n'
+          'done\n',
 }
 
 
