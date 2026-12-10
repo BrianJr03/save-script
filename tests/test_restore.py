@@ -308,6 +308,83 @@ def test_tarless_folder_restore(saves):
     assert saves.meta("fake", pre)[0]["format"] == "dir"
 
 
+# ---- a folder snapshot is restored from a private copy (#58) ----
+
+def folder_snapshot(device):
+    """No tar: a plain-folder snapshot of the saves, then the saves edited."""
+    device.no_tar()
+    device.run("now")
+    snap = first_snap(device)
+    assert device.meta("fake", snap)[0]["format"] == "dir"
+    device.put(f"{SAVES}/game one.srm", "edited")
+    return snap
+
+
+def secret_file(device):
+    """Another app's private file, which only root can read on the device."""
+    return device.put("/data/data/com.other.app/files/secret.txt", "secret data")
+
+
+def staged_left(device):
+    run = device.dev(RUN)
+    return [n for n in os.listdir(run) if n.startswith("stage.")] if os.path.isdir(run) else []
+
+
+def test_folder_snapshot_restores_from_a_private_copy(saves):
+    snap = folder_snapshot(saves)
+    os.remove(saves.dev(f"{SAVES}/sub/game2.srm"))
+    assert saves.run("restore", "fake", snap).returncode == 0, saves.log()
+    assert read(saves, f"{SAVES}/game one.srm") == "save-1"
+    assert read(saves, f"{SAVES}/sub/game2.srm") == "save-2"
+    # The private copy keeps the snapshot's modified times, and so do the restored files.
+    src = os.stat(saves.dev(f"{DEST}/fake/{snap}/{ONE}"))
+    assert int(os.stat(saves.dev(f"{SAVES}/game one.srm")).st_mtime) == int(src.st_mtime)
+    assert staged_left(saves) == []
+
+
+def test_folder_snapshot_file_swapped_for_a_link_after_staging_is_never_followed(saves):
+    snap = folder_snapshot(saves)
+    secret = secret_file(saves)
+    src = saves.dev(f"{DEST}/fake/{snap}/{ONE}")
+    # After the checks, while the emulator is being stopped, an app swaps the snapshot's
+    # file for a link to another app's private file.
+    saves.shim("am", f'[ "$1" = force-stop ] && {{ rm -f "{src}"; ln -s "{secret}" "{src}"; }}\n')
+    assert saves.run("restore", "fake", snap).returncode == 0, saves.log()
+    assert os.path.islink(src), "the swap happened"
+    assert read(saves, f"{SAVES}/game one.srm") == "save-1"
+    for d, _, files in os.walk(saves.dev(SAVES)):
+        for f in files:
+            assert open(os.path.join(d, f)).read() != "secret data", f
+    assert staged_left(saves) == []
+
+
+@pytest.mark.parametrize("what", ["file", "folder", "snapshot", "fifo"])
+def test_link_or_special_file_in_a_folder_snapshot_is_refused_before_the_stop(saves, what):
+    snap = folder_snapshot(saves)
+    secret = secret_file(saves)
+    base = saves.dev(f"{DEST}/fake/{snap}")
+    if what == "file":
+        os.remove(os.path.join(base, ONE))
+        os.symlink(secret, os.path.join(base, ONE))
+    elif what == "folder":
+        sub = os.path.join(base, SAVES[1:], "sub")
+        shutil.rmtree(sub)
+        os.symlink(os.path.dirname(secret), sub)
+    elif what == "snapshot":
+        moved = base + ".moved"
+        os.rename(base, moved)
+        os.symlink(moved, base)
+    else:
+        os.mkfifo(os.path.join(base, SAVES[1:], "pipe"))
+    r = saves.run("restore", "fake", snap)
+    assert r.returncode == 1
+    assert saves.log_lines()[-1].endswith("error fake unsafe snapshot"), saves.log()
+    assert "unsafe snapshot, nothing changed (link or special file: " in saves.status()["state"]
+    assert not calls(saves, "am "), "the emulator must not be stopped"
+    assert read(saves, f"{SAVES}/game one.srm") == "edited"
+    assert staged_left(saves) == []
+
+
 # ---- the snapshot against its manifest (#48) ----
 
 def rewrite_archive(device, snap, change):

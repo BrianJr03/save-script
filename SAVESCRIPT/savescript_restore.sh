@@ -147,13 +147,19 @@ check_tree() {
   [ -z "$WHY" ] && [ -s "$W/inroot" ] || { WHY=${WHY:-the snapshot is empty}; return 1; }
 }
 
-# Unpacks snapshot $2 (format $3) of folder $1 into a private folder and checks it.
-# -> SRC (the checked tree). 1 = unsafe (WHY says why), 2 = could not read it.
+# Unpacks snapshot $2 (format $3) of folder $1 into a private folder in the run folder and
+# checks it there, so nothing in shared storage can change it or swap in a link after the
+# checks. -> SRC (the checked tree). 1 = unsafe (WHY says why), 2 = could not read it.
 stage_snapshot() {
   if [ "$3" = dir ]; then
-    SRC=$1/$2
-    check_tree "$SRC" || return 1
-    return 0
+    # -P copies a link as a link and -R makes special files rather than reading them, so
+    # nothing is read through a link; check_tree then refuses both.
+    SRC=$R$RUN/stage.$$
+    rm -rf "$SRC"
+    cp -RPp "$1/$2" "$SRC" 2>/dev/null || { WHY="cannot read $2"; return 2; }
+    if [ -L "$SRC" ] || [ ! -d "$SRC" ]; then WHY="link or special file: $2"; return 1; fi
+    check_tree "$SRC"
+    return
   fi
   [ "$HAS_TAR" = 1 ] && [ "$HAS_GZIP" = 1 ] || { WHY="tar or gzip is missing"; return 2; }
   gzip -dc "$1/$2.tar.gz" > "$W/snap.tar" 2>/dev/null || { WHY="cannot unpack $2"; return 2; }
