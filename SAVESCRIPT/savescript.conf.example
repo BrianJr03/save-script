@@ -178,7 +178,7 @@ EMU_bananative="dev.bananative.android|@nxnative_saves|-"
 # files/imagefs_shared/home/<xuser-STEAM_<appid> or xuser-CUSTOM_GAME_<n>>/.wine/drive_c
 # (seen on the user's Thor). Only save folders are read, one game each:
 # AppData/Roaming, Local and LocalLow/<folder>, Documents/<folder>, Documents/My
-# Games/<folder>, Saved Games/<folder>, Public/Documents/<folder>, the emulated Steam save
+# Games/<folder>, Saved Games/<folder>, users/Public/Documents/<folder>, the emulated Steam save
 # folders (GSE Saves, Goldberg) and Steam's userdata/<id>/<appid>. Windows, the games
 # themselves, Temp, Microsoft, caches and crash dumps are never read, and no link in a
 # prefix is followed. A key is <container>:<folder in drive_c>, for example

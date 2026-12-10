@@ -115,7 +115,7 @@ SaveScript reads only the save folders in them, one game each:
 
 - `AppData/Roaming/<folder>`, `AppData/Local/<folder>`, `AppData/LocalLow/<folder>`
 - `Documents/<folder>`, `Documents/My Games/<folder>`, `Saved Games/<folder>`,
-  `Public/Documents/<folder>`
+  `users/Public/Documents/<folder>`
 - the emulated Steam save folders (`GSE Saves/<appid>`, `Goldberg .../<folder>`) and Steam's
   `userdata/<id>/<appid>`
 
