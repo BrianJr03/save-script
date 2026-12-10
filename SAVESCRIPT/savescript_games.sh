@@ -9,7 +9,7 @@
 #   GAME   <emu> <key> <kind> <bytes> <mtime> <path> <name or ->
 # Each EMU line comes before its emulator's GAME lines. "all" (the default) scans the
 # enabled emulators and adds a disabled line for every other EMU_ line; "games <emu>"
-# scans that one. kind is save, state, shared or card; a game's states are separate
+# scans that one. kind is save, state, shared, card or pc; a game's states are separate
 # state lines with the same key. bytes is the total size of the unit's files, mtime
 # the newest one's unix time, path the unit's main device path (no SB_ROOT), name
 # UTF-8. Keys are exact text with no tab, no "|" and not both quote characters; a
@@ -17,6 +17,18 @@
 # around it, usually _shared). The units come from the scanners in
 # savescript_resolve.sh (sb_games_<name>); files left out by EXCLUDE_ lines or a
 # resolver are never listed. games_units is also what a per-game backup builds on.
+#
+# PC games (GameHub Lite, GameNative; the wine scanner in savescript_resolve.sh) use the
+# same 8 fields, with kind pc and the container in the key:
+#   GAME  <emu> <container>:<path in drive_c> pc <bytes> <mtime> <path> <name>
+# for example
+#   GAME  gamehub_lite  virtual_containers/7281:AppData/Roaming/Balatro  pc  31744  1764000000
+#         /data/data/gamehub.lite/files/usr/home/virtual_containers/7281/drive_c/users/steamuser/AppData/Roaming/Balatro
+#         Balatro
+# <container> (containers/<n>, virtual_containers/<id>, xuser-STEAM_<appid>,
+# xuser-CUSTOM_GAME_<n>) never has a ":", so the key splits at its first one. The path in
+# drive_c leaves out users/<Wine user>/ (steamuser, xuser), so one game's keys end the
+# same in both apps. The name is the folder's own name. One unit is one save folder.
 
 GAMESF=$HERE/savescript_games.txt
 
@@ -169,6 +181,7 @@ games_name() {
     nxnative:*) games_switch_name "$2" ;;
     retroarch:*) printf '%s\n' "${2##*/}" ;;
     melonds:*) printf '%s\n' "$2" ;;
+    wine:*) printf '%s\n' "${2##*/}" ;;
   esac
 }
 
@@ -299,7 +312,7 @@ games_assign() {
         next
       }
       if (NF != 3 || $1 == "" || index($1, "|") || (index($1, "\"") && index($1, "\047")) ||
-          $2 !~ /^(save|state|shared|card)$/ || $3 !~ /^\//) { print $0 > bad; next }
+          $2 !~ /^(save|state|shared|card|pc)$/ || $3 !~ /^\//) { print $0 > bad; next }
       p = $3; sub(/\/+$/, "", p)
       if (p == "" || (p in own)) next
       u = $1 "\t" $2; own[p] = u
@@ -429,6 +442,12 @@ games_pick() {
   printf '%s\n' "$gsel" | tr '|' '\n' > "$W/gsel"
   gseen=$R$DEST/$1/.games_seen
   cat "$gseen" > "$W/gseen" 2>/dev/null || : > "$W/gseen"
+  # Chosen PC units that PC_MAX_MB or PC_STEAM_CLOUD hold back count as seen, not chosen.
+  games_pc_hold "$1"
+  if [ -s "$W/ghold" ]; then
+    cat "$W/ghold" >> "$W/gseen"
+    grep -vxF -f "$W/ghold" "$W/gsel" > "$W/gsel.keep"; mv -f "$W/gsel.keep" "$W/gsel"
+  fi
   ghead="${TAB}GAMES$TAB$gsel"
   if [ "$(head -n 1 "$W/gseen")" = "$ghead" ]; then gquiet=0; else gquiet=1; fi
   : > "$W/gsrc"; : > "$W/gex"; : > "$W/gfound"; : > "$W/gnew"; : > "$W/gst"
@@ -468,10 +487,51 @@ games_pick() {
   if ! cmp -s "$W/gseen.new" "$gseen"; then
     mkdir -p "$R$DEST/$1" 2>/dev/null && cat "$W/gseen.new" > "$gseen" 2>/dev/null
   fi
-  if [ ! -s "$W/gsrc" ]; then log "skip $1 no chosen game found"; RESULT=skip; return 1; fi
+  if [ ! -s "$W/gsrc" ]; then
+    if [ -s "$W/ghold" ]; then log "skip $1 no chosen game to back up"; else log "skip $1 no chosen game found"; fi
+    RESULT=skip; return 1
+  fi
   LC_ALL=C sort -u "$W/gsrc" | awk '{ for (i = 1; i <= n; i++) if (index($0, k[i] "/") == 1) next; k[++n] = $0; print }' > "$W/srcs"
   cat "$W/gex" >> "$W/excl"
   [ -s "$W/gst" ] || has_states=0
   GAMES_META=$(tr '\n' '|' < "$W/gfound"); GAMES_META=${GAMES_META%"|"}
   return 0
+}
+
+# $1 emu. The chosen units of kind pc (keys in $W/gsel, sizes in $W/gu) that aren't backed
+# up, one key per line in $W/ghold, each logged:
+#   PC_MAX_MB (default 50, 0 = no limit): a unit bigger than that many MB is listed by
+#     "games" but not backed up ("skip <emu> <key> over PC_MAX_MB=<n> (<size> MB)").
+#   PC_STEAM_CLOUD=skip (default backup): a unit Steam Cloud keeps is not backed up
+#     ("skip <emu> <key> in Steam Cloud"): a Steam userdata/<steam id>/<appid> folder,
+#     and every unit of a container made for one Steam game (GameNative's
+#     xuser-STEAM_<appid>) when its prefix has userdata/<steam id>/<appid>.
+games_pc_hold() {
+  : > "$W/ghold"
+  awk -F '\t' -v cap="$PC_MAX_MB" 'FILENAME == ARGV[1] { sel[$0] = 1; next }
+    $2 == "pc" && ($1 in sel) {
+      if (cap > 0 && $3 + 0 > cap * 1048576) print "big\t" $1 "\t" sprintf("%.1f", $3 / 1048576)
+      else print "pc\t" $1 "\t" $5
+    }' "$W/gsel" "$W/gu" > "$W/gpc"
+  while IFS="$TAB" read -r gw gk gp; do
+    if [ "$gw" = big ]; then
+      log "skip $1 $gk over PC_MAX_MB=$PC_MAX_MB ($gp MB)"; printf '%s\n' "$gk" >> "$W/ghold"
+    elif [ "$PC_STEAM_CLOUD" = skip ] && games_steam_cloud "$gk" "$gp"; then
+      log "skip $1 $gk in Steam Cloud"; printf '%s\n' "$gk" >> "$W/ghold"
+    fi
+  done < "$W/gpc"
+  return 0
+}
+
+# True when PC unit $1 (key) at device path $2 is kept by Steam Cloud (see games_pc_hold).
+games_steam_cloud() {
+  case ${1#*:} in "Program Files (x86)/Steam/userdata/"*|"Program Files/Steam/userdata/"*) return 0 ;; esac
+  gsa=${1%%:*}
+  case $gsa in *STEAM_[0-9]*) gsa=${gsa##*STEAM_} ;; *) return 1 ;; esac
+  case $gsa in ''|*[!0-9]*) return 1 ;; esac
+  gsd=$R${2%%/drive_c/*}/drive_c
+  for gsu in "$gsd/Program Files (x86)/Steam/userdata"/*/"$gsa" "$gsd/Program Files/Steam/userdata"/*/"$gsa"; do
+    [ -d "$gsu" ] && [ ! -L "$gsu" ] && return 0
+  done
+  return 1
 }

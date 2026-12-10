@@ -50,7 +50,7 @@ AUTOSTART=
 
 # The emulators to back up, by id, separated by commas. Empty = every EMU_ line below.
 # A commented-out EMU_ line is not used even when its id is listed here.
-ENABLED=retroarch,ppsspp,ppssppduo,ppsspp_free,dolphin,duckstation,aethersx2,azahar,azaharplus,melonds,eden,eden_nightly,peanuts,bananative
+ENABLED=retroarch,ppsspp,ppssppduo,ppsspp_free,dolphin,duckstation,aethersx2,azahar,azaharplus,melonds,eden,eden_nightly,peanuts,bananative,gamehub_lite,gamenative
 
 # One line per emulator:
 #   EMU_<id>="<package>|<saves>|<states>"
@@ -171,6 +171,32 @@ EMU_eden_nightly="dev.eden.eden_emulator.nightly|/data/media/0/Android/data/dev.
 # new emulators in 0.1.4: peanuts bananative
 EMU_peanuts="dev.nxnative.android.peanuts|@nxnative_saves|-"
 EMU_bananative="dev.bananative.android|@nxnative_saves|-"
+
+# GameHub Lite and GameNative (Windows PC games through Wine): saves inside each app's
+# Wine prefixes in its private folder. GameHub Lite keeps them in
+# files/usr/home/containers/<n>/drive_c and virtual_containers/<id>/drive_c, GameNative in
+# files/imagefs_shared/home/<xuser-STEAM_<appid> or xuser-CUSTOM_GAME_<n>>/.wine/drive_c
+# (seen on the user's Thor). Only save folders are read, one game each:
+# AppData/Roaming, Local and LocalLow/<folder>, Documents/<folder>, Documents/My
+# Games/<folder>, Saved Games/<folder>, users/Public/Documents/<folder>, the emulated Steam save
+# folders (GSE Saves, Goldberg) and Steam's userdata/<id>/<appid>. Windows, the games
+# themselves, Temp, Microsoft, caches and crash dumps are never read, and no link in a
+# prefix is followed. A key is <container>:<folder in drive_c>, for example
+# virtual_containers/7281:AppData/Roaming/Balatro.
+# new emulators in 0.1.5: gamehub_lite gamenative
+EMU_gamehub_lite="gamehub.lite|@wine_saves|-"
+EMU_gamenative="app.gamenative|@wine_saves|-"
+
+# PC games only: a chosen game whose save folder is bigger than PC_MAX_MB megabytes is
+# listed but not backed up, and the log says "skip <emu> <key> over PC_MAX_MB=<n>"
+# (0 = no limit). Some games keep caches next to their saves.
+PC_MAX_MB=50
+
+# PC games only: backup = back up every chosen game. skip = leave out the games Steam
+# Cloud already keeps: Steam's userdata/<id>/<appid> folders, and all of a GameNative Steam
+# game's folders when its prefix has userdata for that game. The log says
+# "skip <emu> <key> in Steam Cloud".
+PC_STEAM_CLOUD=backup
 
 # UNVERIFIED: Citron. Package from Citron forks' build.gradle.kts and its
 # Android/data folder is on the user's Thor, but the save folder wasn't

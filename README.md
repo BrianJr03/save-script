@@ -31,7 +31,8 @@ you choose its games. Your existing snapshots are kept and pruned as usual.
 
 **New emulators in an update:** when you copy your `savescript.conf` into a newer version's
 folder (ThorSM does this), `start` adds the `EMU_` lines of emulators that are new in that
-version's `savescript.conf.example` (Peanuts Native and Banana Native in 0.1.4) at the end of
+version's `savescript.conf.example` (Peanuts Native and Banana Native in 0.1.4, GameHub Lite
+and GameNative in 0.1.5) at the end of
 your `savescript.conf`, and their ids to `ENABLED` unless `ENABLED` is empty. They back up
 nothing until you choose their games. The log says `config: added <ids>`. Every other line
 stays as it was. A `# savescript added: <ids>` line records what was added, so an emulator
@@ -90,7 +91,9 @@ changed. `all` (the default) lists the enabled emulators. Every line is tab sepa
   or a file name (`mGBA/Super Metroid (USA)`). It never has a tab, a `|` or both kinds of
   quote; a game whose key would is left out and logged.
 - `kind` is `save`, `state` (save states, each game's on separate lines with the same key),
-  `card` (a memory card file, which holds many games) or `shared` (data no one game owns).
+  `card` (a memory card file, which holds many games), `shared` (data no one game owns) or
+  `pc` (one save folder of a Windows game in GameHub Lite or GameNative, see
+  [PC games](#pc-games)).
   Shared data is one entry per emulator with the key `_shared`; shared states use
   `_shared` too.
 - `bytes` is the total size of the game's files, `modified` the newest one's time, `path`
@@ -103,6 +106,34 @@ changed. `all` (the default) lists the enabled emulators. Every line is tab sepa
 
 Files left out by `EXCLUDE_` lines and Azahar's save-only rules are never listed, and neither
 is installed Wii content. `docs/emulators.md` lists each emulator's keys.
+
+## PC games
+
+GameHub Lite (`gamehub_lite`) and GameNative (`gamenative`) run Windows games through Wine.
+Each keeps a fake Windows drive (a prefix) per container or per game in its private folder.
+SaveScript reads only the save folders in them, one game each:
+
+- `AppData/Roaming/<folder>`, `AppData/Local/<folder>`, `AppData/LocalLow/<folder>`
+- `Documents/<folder>`, `Documents/My Games/<folder>`, `Saved Games/<folder>`,
+  `users/Public/Documents/<folder>`
+- the emulated Steam save folders (`GSE Saves/<appid>`, `Goldberg .../<folder>`) and Steam's
+  `userdata/<id>/<appid>`
+
+Windows, the games themselves, `Temp`, `Microsoft`, Steam's own folders, caches and crash
+dumps are never read, and no link inside a prefix is followed. Each game's key is
+`<container>:<folder>`, for example `virtual_containers/7281:AppData/Roaming/Balatro` in
+GameHub Lite or `xuser-STEAM_2379780:AppData/Roaming/Balatro` in GameNative, so the same
+game in two containers is two entries.
+
+Two settings apply to PC games only:
+
+- `PC_MAX_MB` (default `50`): a chosen game whose save folder is bigger than this many
+  megabytes is still listed but not backed up, and the log says
+  `skip <emu> <key> over PC_MAX_MB=<n> (<size> MB)`. `0` means no limit.
+- `PC_STEAM_CLOUD` (`backup`, the default, or `skip`): with `skip`, games Steam Cloud already
+  keeps are not backed up (Steam's `userdata/<id>/<appid>` folders, and every folder of a
+  GameNative Steam game whose prefix has userdata for it). The log says
+  `skip <emu> <key> in Steam Cloud`.
 
 ## Choosing games
 

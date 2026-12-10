@@ -184,6 +184,10 @@ load_conf() {
   OPEN_CHECKS=$(conf_int OPEN_CHECKS 2)
   AUTOSTART=$(conf_get AUTOSTART)
   AZAHAR_FULL_SDMC=$(conf_int AZAHAR_FULL_SDMC 0)  # read by savescript_resolve.sh
+  # PC games (games_pc_hold in savescript_games.sh): a size cap in MB (0 = none) and
+  # whether games Steam Cloud keeps are backed up too.
+  PC_MAX_MB=$(conf_int PC_MAX_MB 50)
+  PC_STEAM_CLOUD=$(conf_get PC_STEAM_CLOUD); [ "$PC_STEAM_CLOUD" = skip ] || PC_STEAM_CLOUD=backup
 }
 
 # Every emulator id that has an EMU_ line.
@@ -707,6 +711,7 @@ cmd_report() {
     echo "config: ${CONFF:-(none, defaults in use)}"
     echo "DEST=$DEST STATES=$STATES KEEP=$KEEP KEEP_DAILY=$KEEP_DAILY INTERVAL=$INTERVAL SETTLE=$SETTLE"
     echo "ENABLED=${ENABLED:-(all)}"
+    echo "PC_MAX_MB=$PC_MAX_MB PC_STEAM_CLOUD=$PC_STEAM_CLOUD"
     if [ -d "$R$DEST" ]; then echo "DEST exists"; else echo "DEST does not exist yet"; fi
     echo
     echo "== tools"
