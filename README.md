@@ -157,6 +157,10 @@ were added after the snapshot, and games the snapshot doesn't have, are left alo
    SELinux label of the folder they go into (`chcon`, or `restorecon` when `chcon` is
    missing); replaced files keep their permissions. On an SD card (exFAT) there are no
    owners or labels, so this step is skipped.
+5. Peanuts Native and Banana Native only: they write a game's save in a `<title id>.work`
+   copy and swap it in on a commit. So that an old `.work` can't win over the restored
+   save, each restored game's `.work` folder is replaced by a copy of the restored save
+   (`work <emu> refreshed <n> .work folders`). The old one is in the pre-restore snapshot.
 
 The log line is `restore <emu> snap=<id> pre=<pre-restore id> warn=<none|version>`.
 `warn=version` means the snapshot has save states and the installed emulator version

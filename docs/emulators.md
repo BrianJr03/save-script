@@ -27,7 +27,7 @@ States are only backed up when `STATES=1`.
 Default `ENABLED` list:
 
 ```
-ENABLED=retroarch,ppsspp,ppssppduo,ppsspp_free,dolphin,duckstation,aethersx2,azahar,azaharplus,melonds,eden,eden_nightly
+ENABLED=retroarch,ppsspp,ppssppduo,ppsspp_free,dolphin,duckstation,aethersx2,azahar,azaharplus,melonds,eden,eden_nightly,peanuts,bananative
 ```
 
 ## Defaults
@@ -47,6 +47,8 @@ ENABLED=retroarch,ppsspp,ppssppduo,ppsspp_free,dolphin,duckstation,aethersx2,aza
 | melonds | me.magnum.melonds | `.../files/saves`, plus the custom save folder | `.../files/savestates` | The custom save folder (`sram_dir`) is added when "save next to ROM" (`use_rom_dir`) is off. States are listed only when they're stored in the app folder (`save_state_location=internal_dir`); otherwise they sit with the saves. | Verified: melonDS source (SharedPreferencesSettingsRepository.kt), saves on a Thor |
 | eden | dev.eden.eden_emulator | `.../files/nand/user/save` | none | Fixed path. Switch emulators have no save states. | Verified: Eden source (package) |
 | eden_nightly | dev.eden.eden_emulator.nightly | `.../files/nand/user/save` | none | Fixed path. | Verified: Eden source, folders on a Thor |
+| peanuts | dev.nxnative.android.peanuts | `.../files/saves` | none | Fixed path (`@nxnative_saves`). Peanuts Native runs Switch games recompiled for Android, in its own process. One folder per game's title id, plus `<title id>_device` and the `.work` copies the app writes into and swaps in on a commit; the `.lock` files beside them are left out. The games (`.nup` files in `ROMs/switch`), the app's `packs` and other folders aren't saves and are never backed up. | Verified: folders, launch logs and processes on a Thor |
+| bananative | dev.bananative.android | `.../files/saves` | none | Same as peanuts, for Banana Native's Switch 2 games (`.nup` files in `ROMs/switch2`). | Verified: folders, launch logs and processes on a Thor |
 
 `...` is `/data/media/0/Android/data/<package>`.
 
@@ -69,6 +71,7 @@ emulators are listed as one `_shared` entry per folder.
 | melonDS | file name without `.sav` | the `.sav` and its `.mlN` states | the file name | none; nothing else is listed (the custom save folder can hold ROMs) |
 | NetherSX2, DuckStation | card file name (`Mcd001.ps2`), kind `card`; states by serial (`SCUS-97330`) | | | |
 | Eden and other Switch emulators | title id (`01006A800016E000`) | the title's folder for every user | Peanuts Native's or Banana Native's `packs/<title id>/pack.tsv`, then Peanuts' `ctl/library.json`, then a game file named `... [<title id>]...` in the game folders from Eden's `config/config.ini` (an update's `...800` id names its `...000` base game; folders outside internal storage and SD cards are skipped). Eden's own game list is private to the app and isn't read | the rest of `nand/user/save` |
+| Peanuts Native, Banana Native | title id (`0100152000022000`, `0400C3F00006E000`) | `<title id>`, `<title id>_device` and their `.work` copies | the same Switch name lookup as Eden | anything else in `saves` (the `.lock` files are left out) |
 
 ## Not enabled (UNVERIFIED)
 

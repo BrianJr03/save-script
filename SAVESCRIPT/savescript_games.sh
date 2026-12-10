@@ -166,6 +166,7 @@ games_name() {
       printf '%s\n' "$n" ;;
     ppsspp:sfo) [ -f "$R$4/PARAM.SFO" ] && games_sfo_title "$R$4/PARAM.SFO" ;;
     switch:*) games_switch_name "$2" ;;
+    nxnative:*) games_switch_name "$2" ;;
     retroarch:*) printf '%s\n' "${2##*/}" ;;
     melonds:*) printf '%s\n' "$2" ;;
   esac

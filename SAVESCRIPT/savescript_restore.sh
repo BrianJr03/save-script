@@ -296,6 +296,33 @@ apply_restore() {
   done < "$W/plan"
 }
 
+# Peanuts and Banana Native (@nxnative_saves) write a game's save in <tid>.work and swap
+# it into <tid> on a commit. So that a .work from before can't win over the restored
+# <tid>, each restored <tid> (and <tid>_device) folder that has a .work gets a fresh one:
+# a copy of the folder made beside it (with its label), then renamed into place. The
+# old one is in the pre-restore snapshot. -> WORKS (how many), WHY when a link stopped it.
+refresh_work_copies() {
+  WORKS=0; WHY=
+  awk -F '\t' 'FILENAME == ARGV[1] { r[++n] = $0; next }
+    { for (i = 1; i <= n; i++) if (index($4, r[i] "/") == 1) {
+        t = substr($4, length(r[i]) + 2); sub(/\/.*/, "", t); print r[i] "/" t; next } }' \
+    "$W/roots" "$W/plan" | LC_ALL=C sort -u > "$W/works"
+  while IFS= read -r d; do
+    t=${d##*/}; t=${t%_device}
+    case $t in ''|*[!0-9A-Fa-f]*) continue ;; esac
+    [ ${#t} = 16 ] && [ -d "$R/$d" ] && [ -d "$R/$d.work" ] || continue
+    no_link_on_path "$d.work" || return 1
+    new=$R/$d.work.restore.$$; old=$R/$d.work.old.$$
+    rm -rf "$new" "$old"
+    cp -Rp "$R/$d" "$new" 2>/dev/null || { rm -rf "$new"; return 1; }
+    l=$(label_of "$R/$d"); [ -n "$l" ] && chcon -R "$l" "$new" 2>/dev/null
+    mv "$R/$d.work" "$old" 2>/dev/null || { rm -rf "$new"; return 1; }
+    mv "$new" "$R/$d.work" 2>/dev/null || { mv "$old" "$R/$d.work"; rm -rf "$new"; return 1; }
+    rm -rf "$old"
+    WORKS=$((WORKS + 1))
+  done < "$W/works"
+}
+
 # ---- restore: owners, modes, labels ----
 
 # File system type of device path $1, from the longest matching mount point.
@@ -415,6 +442,10 @@ restore_emu() {
   plan_restore || { rfail "unsafe target: $WHY, nothing changed"; return 1; }
   apply_restore || { rfail "${WHY:+unsafe target: $WHY, }copy stopped after $RESTORED files; pre-restore snapshot $pre has the files from before"; return 1; }
   fix_owners "$remu"
+  if [ "$SAVES_SPEC" = @nxnative_saves ]; then
+    refresh_work_copies || { rfail "${WHY:+unsafe target: $WHY, }could not refresh a .work folder; pre-restore snapshot $pre has the files from before"; return 1; }
+    [ "$WORKS" = 0 ] || log "work $remu refreshed $WORKS .work folders from the restored saves"
+  fi
 
   warn=none
   [ "$sstates" = 1 ] && [ "$sver" != "$(installed_version "$rpkg")" ] && warn=version
