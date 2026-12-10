@@ -168,6 +168,7 @@ EMU_eden_nightly="dev.eden.eden_emulator.nightly|/data/media/0/Android/data/dev.
 # are left out, and so are the games (.nup files in ROMs/switch and ROMs/switch2), the
 # apps' packs and anything else in files/. After a restore, each restored game's .work
 # copy is replaced by a copy of the restored save, so an old one can't win.
+# new emulators in 0.1.4: peanuts bananative
 EMU_peanuts="dev.nxnative.android.peanuts|@nxnative_saves|-"
 EMU_bananative="dev.bananative.android|@nxnative_saves|-"
 

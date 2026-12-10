@@ -19,7 +19,7 @@ def old_conf(device, enabled=None, eol="\n"):
     user's own edits."""
     lines = []
     for line in example(device).split("\n"):
-        if re.match(r"EMU_(peanuts|bananative)=", line):
+        if re.match(r"EMU_(peanuts|bananative)=", line) or line.startswith("# new emulators in "):
             continue
         if line.startswith("ENABLED="):
             line = enabled if enabled is not None else line.replace(",peanuts,bananative", "") + "   # mine"
@@ -148,3 +148,36 @@ def test_start_from_the_run_folder_updates_the_conf_in_here(device):
     assert "\nEMU_bananative=" in read_conf(device)
     assert not os.path.exists(device.dev(f"{RUN}/savescript.conf")) or \
         "\nEMU_bananative=" in open(device.dev(f"{RUN}/savescript.conf")).read()
+
+
+def test_an_emulator_removed_before_the_update_is_not_added(device):
+    """Only emulators the example lists as new are added: an older one the user deleted
+    (Azahar Plus here) stays deleted."""
+    text = "\n".join(line for line in old_conf(device).split("\n")
+                     if not re.match(r"(EMU|EXCLUDE)_azaharplus=", line))
+    write_conf(device, text)
+    start(device)
+    assert added(device)[0].endswith(" config: added peanuts bananative")
+    assert "EMU_azaharplus=" not in read_conf(device)
+
+
+def test_a_conf_made_from_this_example_keeps_its_deletions(device):
+    """A conf copied from the 0.1.4 example has the "# new emulators" line itself: an
+    emulator its user deleted is never added."""
+    text = example(device).replace(ex_line(device, "peanuts") + "\n", "")
+    write_conf(device, text)
+    start(device)
+    assert read_conf(device) == text and not added(device)
+
+
+def test_new_emulators_of_every_newer_version_are_added(device):
+    """Upgrading over several versions: each version's "# new emulators" line counts."""
+    write_conf(device, old_conf(device))  # from 0.1.3, before both
+    ex = example(device) + '\n# new emulators in 0.1.5: futureemu\nEMU_futureemu="org.example.future|/sdcard/Future|-"\n'
+    with open(os.path.join(device.here, "savescript.conf.example"), "w") as f:
+        f.write(ex)
+    start(device)
+    assert added(device)[0].endswith(" config: added peanuts bananative futureemu")
+    conf = read_conf(device)
+    assert conf.rstrip("\n").endswith('EMU_futureemu="org.example.future|/sdcard/Future|-"')
+    assert ",peanuts,bananative,futureemu" in conf

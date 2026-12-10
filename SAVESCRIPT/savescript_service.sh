@@ -182,23 +182,27 @@ stop_watcher() {
 }
 
 # ---- commands ----
-# A running watcher (any version, from any folder) is stopped first and replaced by this
-# folder's. That waits for a snapshot or restore in progress, and gives up with 3 rather
-# than stop the watcher during one.
-# start: emulators that came with this version's savescript.conf.example but that the
-# user's savescript.conf has never had (no EMU_<id> line, not even commented out, and not
-# recorded on a "# savescript added:" line) are added: their EMU_ and EXCLUDE_ lines at
-# the end, under a comment and that record, and their ids at the end of ENABLED unless
-# ENABLED is empty (all). Every other line stays byte for byte. Written to a copy of the
-# file (same owner and mode), then renamed over it. No savescript.conf: nothing to do.
+# start: emulators a SaveScript update brings are added to the user's savescript.conf.
+# The example names them on "# new emulators in <version>: <ids>" lines (one per
+# version, so an upgrade over several versions gets them all). An id is added unless the
+# conf already knew it: an EMU_<id> line (even commented out), a "# savescript added:"
+# record, or the conf's own copy of a "# new emulators" line (a conf copied from that
+# example, whose user deleted the emulator). So no emulator the user removed, before or
+# after this, comes back. Their EMU_ and EXCLUDE_ lines go at the end, under a comment and
+# the record, and their ids at the end of ENABLED unless ENABLED is empty (all). Every
+# other line stays byte for byte. Written to a copy of the file (same owner and mode),
+# then renamed over it. No savescript.conf: nothing to do.
 conf_add_new() {
   [ -f "$CONF" ] && [ -r "$CONF_EXAMPLE" ] || return 0
-  sed -n "s/^[ $TAB]*EMU_\([A-Za-z0-9._-]*\)[ $TAB]*=.*/\1/p" "$CONF_EXAMPLE" | awk '!s[$0]++' > "$W/cnew.ex"
-  sed -n 's/^# savescript added:\(.*\)$/\1/p' "$CONF" | tr -d '\r' | tr ' ' '\n' > "$W/cnew.had"
+  sed -n 's/^# new emulators in [^:]*:\(.*\)$/\1/p' "$CONF_EXAMPLE" | tr -d '\r' | tr ' ' '\n' |
+    awk 'NF && !s[$0]++' > "$W/cnew.ex"
+  sed -n 's/^# savescript added:\(.*\)$/\1/p; s/^# new emulators in [^:]*:\(.*\)$/\1/p' "$CONF" |
+    tr -d '\r' | tr ' ' '\n' > "$W/cnew.had"
   sed -n "s/^[ $TAB]*#\{0,1\}[ $TAB]*EMU_\([A-Za-z0-9._-]*\)[ $TAB]*=.*/\1/p" "$CONF" >> "$W/cnew.had"
   add=
   while IFS= read -r ci; do
-    valid_id "$ci" && ! grep -qxF -- "$ci" "$W/cnew.had" && add="${add:+$add }$ci"
+    valid_id "$ci" && ! grep -qxF -- "$ci" "$W/cnew.had" &&
+      grep -q "^[ $TAB]*EMU_$ci[ $TAB]*=" "$CONF_EXAMPLE" && add="${add:+$add }$ci"
   done < "$W/cnew.ex"
   [ -n "$add" ] || return 0
   if grep -q "$(printf '\r')\$" "$CONF"; then cr=$(printf '\r'); else cr=; fi
@@ -227,7 +231,7 @@ conf_add_new() {
   [ -s "$CONF" ] && [ -n "$(tail -c 1 "$CONF")" ] && printf '%s\n' "$cr" >> "$W/cnew.conf"
   {
     printf '%s\n' "$cr"
-    printf '%s\n' "# Added by SaveScript $VERSION start: emulators new in this version, turned on but$cr"
+    printf '%s\n' "# Added by SaveScript $VERSION start: emulators an update brought, turned on but$cr"
     printf '%s\n' "# backing up nothing until you choose their games. Delete an EMU_ line to drop one;$cr"
     printf '%s\n' "# the next line keeps it from being added again.$cr"
     printf '%s\n' "# savescript added: $add$cr"
@@ -249,6 +253,9 @@ conf_add_new() {
   return 0
 }
 
+# A running watcher (any version, from any folder) is stopped first and replaced by this
+# folder's. That waits for a snapshot or restore in progress, and gives up with 3 rather
+# than stop the watcher during one.
 cmd_start() {
   conf_add_new
   old=$(watch_pid)

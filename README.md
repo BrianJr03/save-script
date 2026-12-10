@@ -35,7 +35,9 @@ version's `savescript.conf.example` (Peanuts Native and Banana Native in 0.1.4) 
 your `savescript.conf`, and their ids to `ENABLED` unless `ENABLED` is empty. They back up
 nothing until you choose their games. The log says `config: added <ids>`. Every other line
 stays as it was. A `# savescript added: <ids>` line records what was added, so an emulator
-whose line you delete (or comment out) is never added again.
+whose line you delete (or comment out) is never added again, and an emulator you deleted
+before the update isn't either: only the ones the example lists as new (on a
+`# new emulators in <version>:` line) are added.
 
 Each launcher is a one-line file that finds `savescript_ctl.sh` in `Download/` (or up to
 three folders deep in internal storage) and runs it, so the folder can be moved.
