@@ -201,10 +201,15 @@ def test_close_with_no_games_chosen_takes_no_snapshot(saves):
 
 
 def same_size_edit(device):
-    """Enables fake in place of none: same size, and the old mtime put back."""
+    """Enables fake in place of none, in the file as it is now (start may have added
+    emulators to it): same size, and the old mtime put back."""
     path = os.path.join(device.here, "savescript.conf")
     st = os.stat(path)
-    conf(device, extra="ENABLED=fake\n")
+    with open(path) as f:
+        text = f.read()
+    assert "\nENABLED=none" in text
+    with open(path, "w") as f:
+        f.write(text.replace("\nENABLED=none", "\nENABLED=fake"))
     os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
     assert os.path.getsize(path) == st.st_size
 

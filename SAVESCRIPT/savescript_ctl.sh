@@ -23,7 +23,8 @@
 #
 # Paths: saves are read through /data/media/0 (internal storage) or /storage/<uuid> (SD
 # card). Snapshots, status, list and report are written through /sdcard paths, so the
-# media scanner and ThorSM see them. The config is read, never written.
+# media scanner and ThorSM see them. The config is only read, except that "start" adds the
+# emulators a newer savescript.conf.example brings (conf_add_new in savescript_service.sh).
 #
 # SB_ROOT (empty on the device) is put in front of every absolute path, so the tests can
 # run this file against a fake device tree.
