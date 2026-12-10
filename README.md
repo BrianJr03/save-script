@@ -29,6 +29,14 @@ It is a plain shell script. It works on its own, and ThorSM can install, run and
 emulator with no `GAMES_` line backs up nothing and logs `skip <emu> no games chosen` until
 you choose its games. Your existing snapshots are kept and pruned as usual.
 
+**New emulators in an update:** when you copy your `savescript.conf` into a newer version's
+folder (ThorSM does this), `start` adds the `EMU_` lines of emulators that are new in that
+version's `savescript.conf.example` (Peanuts Native and Banana Native in 0.1.4) at the end of
+your `savescript.conf`, and their ids to `ENABLED` unless `ENABLED` is empty. They back up
+nothing until you choose their games. The log says `config: added <ids>`. Every other line
+stays as it was. A `# savescript added: <ids>` line records what was added, so an emulator
+whose line you delete (or comment out) is never added again.
+
 Each launcher is a one-line file that finds `savescript_ctl.sh` in `Download/` (or up to
 three folders deep in internal storage) and runs it, so the folder can be moved.
 

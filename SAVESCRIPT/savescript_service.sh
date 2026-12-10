@@ -185,7 +185,72 @@ stop_watcher() {
 # A running watcher (any version, from any folder) is stopped first and replaced by this
 # folder's. That waits for a snapshot or restore in progress, and gives up with 3 rather
 # than stop the watcher during one.
+# start: emulators that came with this version's savescript.conf.example but that the
+# user's savescript.conf has never had (no EMU_<id> line, not even commented out, and not
+# recorded on a "# savescript added:" line) are added: their EMU_ and EXCLUDE_ lines at
+# the end, under a comment and that record, and their ids at the end of ENABLED unless
+# ENABLED is empty (all). Every other line stays byte for byte. Written to a copy of the
+# file (same owner and mode), then renamed over it. No savescript.conf: nothing to do.
+conf_add_new() {
+  [ -f "$CONF" ] && [ -r "$CONF_EXAMPLE" ] || return 0
+  sed -n "s/^[ $TAB]*EMU_\([A-Za-z0-9._-]*\)[ $TAB]*=.*/\1/p" "$CONF_EXAMPLE" | awk '!s[$0]++' > "$W/cnew.ex"
+  sed -n 's/^# savescript added:\(.*\)$/\1/p' "$CONF" | tr -d '\r' | tr ' ' '\n' > "$W/cnew.had"
+  sed -n "s/^[ $TAB]*#\{0,1\}[ $TAB]*EMU_\([A-Za-z0-9._-]*\)[ $TAB]*=.*/\1/p" "$CONF" >> "$W/cnew.had"
+  add=
+  while IFS= read -r ci; do
+    valid_id "$ci" && ! grep -qxF -- "$ci" "$W/cnew.had" && add="${add:+$add }$ci"
+  done < "$W/cnew.ex"
+  [ -n "$add" ] || return 0
+  if grep -q "$(printf '\r')\$" "$CONF"; then cr=$(printf '\r'); else cr=; fi
+  # The ENABLED line the script reads (the last one) gets the new ids at its end.
+  awk -v add="$add" '
+    FNR == NR { if ($0 ~ /^[ \t]*ENABLED[ \t]*=/) last = FNR; next }
+    FNR == last {
+      line = $0; e = ""; if (sub(/\r$/, "", line)) e = "\r"
+      t = line; sub(/^[ \t]*ENABLED[ \t]*=[ \t]*/, "", t); pre = substr(line, 1, length(line) - length(t))
+      q = substr(t, 1, 1); rest = ""
+      if (q == "\"" || q == "\047") {
+        v = substr(t, 2); i = index(v, q); if (i) { rest = substr(v, i + 1); v = substr(v, 1, i - 1) } else q = ""
+      } else {
+        q = ""; v = t
+        if (v ~ /^#/) { rest = v; v = "" } else if (match(v, /[ \t]+#/)) { rest = substr(v, RSTART); v = substr(v, 1, RSTART - 1) }
+        while (v ~ /[ \t]$/) { rest = substr(v, length(v)) rest; v = substr(v, 1, length(v) - 1) }
+      }
+      if (v != "") {
+        split(v, have, /[, ]+/); for (k in have) got[have[k]] = 1
+        m = split(add, a, " "); for (k = 1; k <= m; k++) if (!(a[k] in got)) v = v "," a[k]
+        $0 = pre q v q rest e
+      }
+    }
+    { print }' "$CONF" "$CONF" > "$W/cnew.conf"
+  # The file may not end with a newline: end its last line first.
+  [ -s "$CONF" ] && [ -n "$(tail -c 1 "$CONF")" ] && printf '%s\n' "$cr" >> "$W/cnew.conf"
+  {
+    printf '%s\n' "$cr"
+    printf '%s\n' "# Added by SaveScript $VERSION start: emulators new in this version, turned on but$cr"
+    printf '%s\n' "# backing up nothing until you choose their games. Delete an EMU_ line to drop one;$cr"
+    printf '%s\n' "# the next line keeps it from being added again.$cr"
+    printf '%s\n' "# savescript added: $add$cr"
+    for ci in $add; do
+      for ck in EMU EXCLUDE; do
+        [ $ck = EXCLUDE ] && grep -q "^[ $TAB]*EXCLUDE_$ci[ $TAB]*=" "$CONF" && continue
+        grep "^[ $TAB]*${ck}_$ci[ $TAB]*=" "$CONF_EXAMPLE" | tail -n 1 | tr -d '\r' | sed "s/\$/$cr/"
+      done
+    done
+  } >> "$W/cnew.conf"
+  ctmp=$CONF.new.$$
+  if cp -p "$CONF" "$ctmp" 2>/dev/null && cat "$W/cnew.conf" > "$ctmp" && mv -f "$ctmp" "$CONF"; then
+    log "config: added $add"
+    pick_conf; load_conf
+  else
+    rm -f "$ctmp"
+    log "error config: cannot add $add to $CONF"
+  fi
+  return 0
+}
+
 cmd_start() {
+  conf_add_new
   old=$(watch_pid)
   if [ -n "$old" ]; then
     if ! wait_lock_snap start; then

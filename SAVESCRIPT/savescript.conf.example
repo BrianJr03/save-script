@@ -1,6 +1,9 @@
 # SaveScript settings. Copy this file to savescript.conf in the same folder and change it
-# there. Without savescript.conf, the values in this file are used. SaveScript only reads
-# this file; it never rewrites it.
+# there. Without savescript.conf, the values in this file are used. SaveScript never
+# rewrites this file. It changes savescript.conf in one way only: when a SaveScript update
+# brings a new emulator, "start" adds its EMU_ line at the end of savescript.conf (and its
+# id to ENABLED), once. A "# savescript added:" line there remembers it, so an emulator you
+# delete stays deleted.
 #
 # One KEY=value per line. Lines starting with # are comments. The last line for a key wins.
 
