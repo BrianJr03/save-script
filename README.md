@@ -132,7 +132,8 @@ use them (see below). When `tar` or `gzip` is missing, a snapshot is a plain fol
 were added after the snapshot, and games the snapshot doesn't have, are left alone. It needs `savescript_restore.sh` next to
 `savescript_ctl.sh`. Step by step:
 
-1. The snapshot is unpacked into a private folder and checked. Every file must sit under
+1. The snapshot is unpacked into a private folder and checked. A plain-folder snapshot is
+   copied there, with links copied as links (never followed). Every file must sit under
    one of the emulator's save folders (and state folders, if the snapshot has states).
    Absolute paths, `..`, links and special files are refused. If anything fails, the log
    says `error <emu> unsafe snapshot` and nothing changes. Then the unpacked files are
@@ -289,9 +290,10 @@ Paths:
 
 Restore (step by step under [Restore](#restore)):
 
-- A snapshot archive is unpacked into a private folder inside `/data/local/tmp/savescript`.
-  Absolute paths, `..`, links and special files are refused, and every file must match the
-  file list in the `.meta`. All of this happens before the emulator is stopped.
+- A snapshot is unpacked, or copied if it's a plain folder, into a private folder inside
+  `/data/local/tmp/savescript`, and restored from there. Absolute paths, `..`, links and
+  special files are refused, and every file must match the file list in the `.meta`. All of
+  this happens before the emulator is stopped.
 - A pre-restore snapshot of the current files is taken before anything is replaced.
 - Right before each file is copied, SaveScript checks again that no folder on the way is a
   link. Each file is written to a temporary file and then renamed into place.
@@ -306,8 +308,6 @@ Known limits:
 - Commands you run with Run script as Root (the launchers) run the scripts in the SAVESCRIPT
   folder itself, and the firmware doesn't check them. ThorSM's buttons run the same files,
   after ThorSM has checked them.
-- A snapshot kept as a plain folder (only on a device without `tar` or `gzip`) is checked
-  where it is, in shared storage, not in a private copy.
 
 ## Tests
 
