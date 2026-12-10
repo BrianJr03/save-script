@@ -772,6 +772,78 @@ sbr_wine_key() {
   printf '%s:%s\n' "$_sbr_kc" "$_sbr_kr"
 }
 
+# $1 package, $2 the device path of a file in a save folder -> "<drive_c>\t<save folder>"
+# (device paths: the prefix's drive_c and the save folder), by the allow-list of
+# sb_res_wine_saves, from the path alone: a restore can put back a game whose folder
+# isn't in the prefix yet. Fails for a file in no save folder
+# (loose files in Documents, Microsoft, caches, Steam's appid 7, ...), a container with
+# a ":" and a path with a tab, newline, carriage return or an empty, "." or ".." part.
+# Nothing on the device is read.
+sbr_wine_unit_of() {
+  _sbr_of=/data/data/$1/files
+  case $2 in
+    "$_sbr_of"/usr/home/containers/?*/drive_c/?*) _sbr_ob=$_sbr_of/usr/home/containers; _sbr_ow=drive_c ;;
+    "$_sbr_of"/usr/home/virtual_containers/?*/drive_c/?*) _sbr_ob=$_sbr_of/usr/home/virtual_containers; _sbr_ow=drive_c ;;
+    "$_sbr_of"/imagefs_shared/home/?*/.wine/drive_c/?*) _sbr_ob=$_sbr_of/imagefs_shared/home; _sbr_ow=.wine/drive_c ;;
+    *) return 1 ;;
+  esac
+  sbr_has_ctrl "$2" && return 1
+  _sbr_or=${2#"$_sbr_ob"/}; _sbr_oc=${_sbr_or%%/*}; _sbr_or=${_sbr_or#*/}
+  case $_sbr_oc in *:*) return 1 ;; esac
+  case $_sbr_or in "$_sbr_ow"/?*) _sbr_or=${_sbr_or#"$_sbr_ow"/} ;; *) return 1 ;; esac
+  case /$_sbr_or/ in *//*|*/./*|*/../*) return 1 ;; esac
+  _sbr_ou=$_sbr_ob/$_sbr_oc/$_sbr_ow
+  _sbr_os=$IFS; IFS=/; set -f
+  # shellcheck disable=SC2086
+  set -- $_sbr_or
+  IFS=$_sbr_os; set +f
+  # The save folder ends at part _sbr_od: one <X> in a listed folder (one <Y> deeper for
+  # GSE Saves and Goldberg*), or userdata/<steam id>/<appid>.
+  _sbr_od=0
+  if [ "$1" = users ] && [ $# -ge 4 ]; then
+    if [ "$2" = Public ]; then
+      [ "$3" = Documents ] && sbr_wine_of_each 4 "$SBR_WINE_DOCS_DENY" "$4" "$5"
+    else
+      case $3/$4 in
+        AppData/Roaming|AppData/LocalLow) [ $# -ge 5 ] && sbr_wine_of_each 5 "$SBR_WINE_DENY" "$5" "$6" ;;
+        AppData/Local) [ $# -ge 5 ] && sbr_wine_of_each 5 "$SBR_WINE_DENY steam " "$5" "$6" ;;
+        "Saved Games"/*) sbr_wine_of_each 4 ' ' "$4" "$5" ;;
+        Documents/*)
+          if [ "$(sbr_lower "$4")" = 'my games' ]; then
+            [ $# -ge 5 ] && sbr_wine_of_each 5 ' ' "$5" "$6"
+          else
+            sbr_wine_of_each 4 "$SBR_WINE_DOCS_DENY my games " "$4" "$5"
+          fi ;;
+      esac
+    fi
+  elif [ $# -ge 5 ] && [ "$2/$3" = Steam/userdata ]; then
+    case $1 in "Program Files (x86)"|"Program Files") ;; *) return 1 ;; esac
+    case $5 in *[!0-9]*|7|760|241100) ;; *) _sbr_od=5 ;; esac
+  fi
+  # A file inside the folder: at least one part below it.
+  [ "$_sbr_od" -gt 0 ] && [ $# -gt "$_sbr_od" ] || return 1
+  _sbr_oi=0
+  while [ $_sbr_oi -lt $_sbr_od ]; do
+    _sbr_oi=$((_sbr_oi + 1))
+    eval "_sbr_ou=\$_sbr_ou/\${$_sbr_oi}"
+  done
+  printf '%s\t%s\n' "$_sbr_ob/$_sbr_oc/$_sbr_ow" "$_sbr_ou"
+}
+
+# For sbr_wine_unit_of: <X> ($3) at part $1 is a save folder unless $2 (lowercase names
+# between spaces) names it or it has cache or crash in its name; GSE Saves and Goldberg*
+# take their child <Y> ($4, not "settings") instead. -> _sbr_od.
+sbr_wine_of_each() {
+  _sbr_ox=$(sbr_lower "$3")
+  case $2 in *" $_sbr_ox "*) return 0 ;; esac
+  case $_sbr_ox in *cache*|*crash*) return 0 ;; esac
+  case $_sbr_ox in
+    'gse saves'|goldberg*) [ -n "$4" ] && [ "$(sbr_lower "$4")" != settings ] && _sbr_od=$(($1 + 1)) ;;
+    *) _sbr_od=$1 ;;
+  esac
+  return 0
+}
+
 # ---- Switch (Eden, Citron, Sudachi, yuzu) ----
 # nand/user/save/<save type>/<user id>/<title id>: key = the title id, every
 # user's folder for it in the one unit. The rest is _shared.

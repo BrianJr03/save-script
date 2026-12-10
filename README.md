@@ -135,6 +135,9 @@ Two settings apply to PC games only:
   GameNative Steam game whose prefix has userdata for it). The log says
   `skip <emu> <key> in Steam Cloud`.
 
+A restore puts each game's save back into the same app and container it came from, and
+only into that game's save folder (see [Restore](#restore) for the PC steps).
+
 ## Choosing games
 
 Each emulator backs up only the games you choose, by their keys from `savescript_games.txt`:
@@ -203,7 +206,27 @@ were added after the snapshot, and games the snapshot doesn't have, are left alo
    save, each restored game's `.work` folder is replaced by a copy of the restored save
    (`work <emu> refreshed <n> .work folders`). The old one is in the pre-restore snapshot.
 
-The log line is `restore <emu> snap=<id> pre=<pre-restore id> warn=<none|version>`.
+PC games (GameHub Lite, GameNative) differ in these ways:
+
+- Each file must be in one of the save folders a backup takes (see [PC games](#pc-games)),
+  worked out from its path, so a game's save goes back into its own container even when
+  that container has no save for it yet; the folders on the way are made. A file anywhere
+  else in a prefix is `error <emu> unsafe snapshot`.
+- A container is never made. If one in the snapshot is gone, the restore fails before
+  anything changes: `restore failed: the container of <key> is gone (<container>), nothing
+  changed`.
+- Wine, box64 and the game run as the app's user under other names. After the force-stop,
+  every process of that user must end too, or nothing changes:
+  `restore failed: <package> did not stop (still running: wineserver, ...), nothing
+  changed`. Close the game and the app, then try again.
+- The files get the app's own owner and its SELinux label (with its categories) from the
+  folder they go into, as in step 4.
+- A game Steam Cloud keeps (as for `PC_STEAM_CLOUD`) may get Steam's copy back the next time
+  it starts. The log says `warn <emu> <key> in Steam Cloud, Steam may overwrite the restored
+  save` for each one, the status line ends with `; Steam Cloud may overwrite <n> of these
+  saves`, and the restore line has `warn=steam_cloud`.
+
+The log line is `restore <emu> snap=<id> pre=<pre-restore id> warn=<none|version|steam_cloud>`.
 `warn=version` means the snapshot has save states and the installed emulator version
 differs from the one that made them, so the states may not load. The saves still restore.
 While a restore runs, the file `restoring.<emu>` in `/data/local/tmp/savescript` tells the

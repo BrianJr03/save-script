@@ -98,6 +98,10 @@ anywhere: a prefix's `dosdevices/z:` points at the whole device. A container who
 skipped. `PC_MAX_MB` and `PC_STEAM_CLOUD` (README, "PC games") decide which chosen units a
 backup takes.
 
+A restore uses the same table, on each file's path in the snapshot (`sbr_wine_unit_of`), to
+find the save folder it goes back to: the file's own container, never another one. A
+container that is gone fails the restore before anything changes (README, "Restore").
+
 ## Not enabled (UNVERIFIED)
 
 These lines ship commented out in `savescript.conf.example`. Remove the `#`
