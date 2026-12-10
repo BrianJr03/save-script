@@ -273,6 +273,21 @@ sb_res_retroarch_saves() { sbr_retroarch_dir "$1" savefile_directory saves; }
 
 sb_res_retroarch_states() { sbr_retroarch_dir "$1" savestate_directory states; }
 
+# ---- Peanuts Native, Banana Native: Android/data/<pkg>/files/saves ---------
+# Each game's save is saves/<title id> (seen on the user's Thor). The <name>.lock
+# files beside them aren't data and are left out. The games (.nup files in
+# ROMs/switch*), the apps' packs and anything else in files/ are never listed.
+sb_res_nxnative_saves() {
+  _sbr_ns=$SBR_MEDIA/Android/data/$1/files/saves
+  echo "$_sbr_ns"
+  for _sbr_nl in "${SB_ROOT:-}$_sbr_ns"/*.lock; do
+    [ -f "$_sbr_nl" ] || continue
+    case ${_sbr_nl##*/} in *[][*?\\]*) continue ;; esac
+    printf '%s\n' "-$_sbr_ns/${_sbr_nl##*/}"
+  done
+  return 0
+}
+
 # ---- Game scanners (the games command) -------------------------------------
 #
 # sb_games_<name> <package> <saves|states> <folder> lists the units in one of an
@@ -537,6 +552,21 @@ sb_games_memcards() {
     sbr_unit "$_sbr_ck" state "$_sbr_cf"
   done
   sbr_games_shared "$2" "${SB_ROOT:-}$3"
+}
+
+# ---- Peanuts Native, Banana Native ----
+# saves/<title id> (16 hex digits), <title id>_device (a game's device save) and
+# their .work folders (the working copies the app swaps into them on a commit) are
+# one unit keyed by the title id, the game's own folder first. Anything else in the
+# folder is _shared.
+sb_games_nxnative() {
+  [ "$2" = saves ] || return 0
+  for _sbr_nd in "${SB_ROOT:-}$3"/*; do
+    [ -d "$_sbr_nd" ] || continue
+    _sbr_nk=${_sbr_nd##*/}; _sbr_nk=${_sbr_nk%.work}; _sbr_nk=${_sbr_nk%_device}
+    case $_sbr_nk in $SBR_H8$SBR_H8) sbr_unit "$_sbr_nk" save "$_sbr_nd" ;; esac
+  done
+  sbr_games_shared saves "${SB_ROOT:-}$3"
 }
 
 # ---- Switch (Eden, Citron, Sudachi, yuzu) ----

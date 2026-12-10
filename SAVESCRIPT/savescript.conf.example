@@ -47,7 +47,7 @@ AUTOSTART=
 
 # The emulators to back up, by id, separated by commas. Empty = every EMU_ line below.
 # A commented-out EMU_ line is not used even when its id is listed here.
-ENABLED=retroarch,ppsspp,ppssppduo,ppsspp_free,dolphin,duckstation,aethersx2,azahar,azaharplus,melonds,eden,eden_nightly
+ENABLED=retroarch,ppsspp,ppssppduo,ppsspp_free,dolphin,duckstation,aethersx2,azahar,azaharplus,melonds,eden,eden_nightly,peanuts,bananative
 
 # One line per emulator:
 #   EMU_<id>="<package>|<saves>|<states>"
@@ -157,6 +157,16 @@ EMU_melonds="me.magnum.melonds|@melonds_saves|@melonds_states"
 # nightly folder seen on the user's Thor).
 EMU_eden="dev.eden.eden_emulator|/data/media/0/Android/data/dev.eden.eden_emulator/files/nand/user/save|-"
 EMU_eden_nightly="dev.eden.eden_emulator.nightly|/data/media/0/Android/data/dev.eden.eden_emulator.nightly/files/nand/user/save|-"
+
+# Peanuts Native and Banana Native (Switch and Switch 2 games recompiled to run on
+# Android): saves in Android/data/<pkg>/files/saves, one folder per game's title id,
+# with its <title id>_device save and the .work copies the app swaps in on a commit
+# (seen on the user's Thor; games run in the app's own process). The .lock files there
+# are left out, and so are the games (.nup files in ROMs/switch and ROMs/switch2), the
+# apps' packs and anything else in files/. After a restore, each restored game's .work
+# copy is replaced by a copy of the restored save, so an old one can't win.
+EMU_peanuts="dev.nxnative.android.peanuts|@nxnative_saves|-"
+EMU_bananative="dev.bananative.android|@nxnative_saves|-"
 
 # UNVERIFIED: Citron. Package from Citron forks' build.gradle.kts and its
 # Android/data folder is on the user's Thor, but the save folder wasn't
