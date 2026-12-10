@@ -11,7 +11,12 @@ EMU_<id>="<package>|<saves>|<states>"
 An `@<name>` spec reads the folder you picked inside the emulator (from its
 settings files) at backup time, so it follows you if you move it. Paths use
 the names root sees: internal storage (`/sdcard`) is `/data/media/0`, an SD
-card is `/storage/<uuid>`. A folder that doesn't exist is logged as
+card is `/storage/<uuid>`. A save or state path must be in internal storage
+(`/data/media/0/...`), on an SD card (`/storage/<uuid>/...`) or in that
+emulator's own private folder (`/data/data/<package>/...`), after links are
+followed; `.` and `..` aren't allowed. Anything else is logged as
+`error <emu> path not allowed <path>` and is never backed up or restored to.
+A folder that doesn't exist is logged as
 `missing <emu> <path>` and skipped. When an emulator has nothing to back up,
 the log says why: `missing <emu> not installed` when Android doesn't list its
 package, or `missing <emu> no save folder found` when its `@<name>` spec found
