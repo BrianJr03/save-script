@@ -12,6 +12,8 @@ from harness import REAL_TAR, RUN, SHELL
 
 PKG = "com.example.fake"
 PID = "5001"
+GAME_PID = "5002"
+CACHED = 905
 BOOT = "/data/boot_start.sh"
 OUR_LINE = f"sh {RUN}/savescript_watch.sh >/dev/null 2>&1 & # savescript"
 AYN_LINE = "sh /data/local/tmp/dropcache_body.sh plus > /dev/null 2>&1 &"
@@ -137,18 +139,25 @@ def test_close_waits_for_a_busy_lock(saves):
 
 # ---- what counts as open: one pidof answer per check, the watcher run for that many ----
 
-def checks(device, steps, extra=""):
+def checks(device, steps, extra="", game=False):
     """Runs the installed watcher in the foreground for exactly len(steps) checks. Each step
-    is the emulator's oom_score_adj at that check, or None for no process. Returns the open,
-    closed and backup log lines, without their times."""
+    is the emulator's oom_score_adj at that check, or None for no process. With game, the
+    steps are those of its <package>:game process, and the package's own process sits
+    cached throughout (Peanuts Native, #66). Returns the open, closed and backup log lines,
+    without their times."""
     conf(device, extra=extra)
     assert device.run("autostart", "on").returncode == 0, device.log()  # installs the copy
-    device.adj_steps(PKG, PID, steps)
+    if game:
+        open_app(device, CACHED)
+        device.adj_steps(f"{PKG}:game", GAME_PID, steps)
+    else:
+        device.adj_steps(PKG, PID, steps)
     device.extra_env.update(SB_WATCH_MAX=str(len(steps)), SB_WATCH_POLL="0")
     r = subprocess.run([SHELL, device.dev(f"{RUN}/savescript_watch.sh")], env=device.env(),
                        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stdout + r.stderr
     assert len([c for c in device.shim_calls() if c.startswith("pidof-> ")]) == len(steps)
+    assert len([c for c in device.shim_calls() if c.startswith("ps -A -o PID,NAME")]) == len(steps)
     events = [line.split(" ", 2)[2] for line in device.log_lines()]
     return [e for e in events if re.fullmatch(r"(open|closed) fake|backup fake .*", e)]
 
@@ -190,6 +199,49 @@ def test_second_screen_counts_and_stays_open_below_close_adj(saves):
 def test_open_settings(saves, extra, steps):
     events = checks(saves, steps, extra=extra)
     assert events[:2] == ["open fake", "closed fake"] and len(closes(events)) == 1, events
+
+
+# ---- a game in its own process (#66): Peanuts Native runs it in <package>:game ----
+
+def test_game_process_session_is_backed_up_on_close(saves):
+    events = checks(saves, [0, 0, 0, None], game=True)
+    assert events[:2] == ["open fake", "closed fake"] and len(closes(events)) == 1, events
+
+
+@pytest.mark.parametrize("steps", [
+    [0, 700, None, None],          # woken in the background for one check
+    [CACHED, CACHED, None],        # cached like the package's own process
+])
+def test_game_process_in_the_background_is_not_an_open(saves, steps):
+    assert checks(saves, steps, game=True) == []
+
+
+def test_game_process_on_the_second_screen_stays_open_below_close_adj(saves):
+    events = checks(saves, [0, 0, 150, 199, 200], game=True)
+    assert events[:2] == ["open fake", "closed fake"] and len(closes(events)) == 1, events
+
+
+def test_another_packages_process_is_not_counted(saves):
+    """com.example.fake2:game and com.example.fake.helper only share the name's start."""
+    for name, pid in ((f"{PKG}2:game", "5003"), (f"{PKG}.helper", "5004")):
+        saves.running(name, pid)
+        saves.adj(pid, 0)
+    assert checks(saves, [None, None, None]) == []
+
+
+def test_watcher_backs_up_when_the_game_process_ends(saves):
+    """The running watcher: open while <package>:game is in the foreground, a close snapshot
+    once it is gone, with the package's own process still cached."""
+    conf(saves)
+    open_app(saves, CACHED)
+    saves.running(f"{PKG}:game", GAME_PID)
+    saves.adj(GAME_PID, 0)
+    start(saves)
+    assert saves.wait_log(r" open fake$"), saves.log()
+    saves.gone(f"{PKG}:game")
+    assert saves.wait_log(r"reason=close$"), saves.log()
+    time.sleep(0.5)
+    assert len(backups(saves)) == 1
 
 
 def test_close_with_no_games_chosen_takes_no_snapshot(saves):

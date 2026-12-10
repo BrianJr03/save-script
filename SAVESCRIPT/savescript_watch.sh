@@ -3,12 +3,14 @@
 # it to /data/local/tmp/savescript and starts it; with autostart on, /data/boot_start.sh
 # starts it at boot. ThorSM finds it by "savescript_watch" in its command line.
 #
-# Every few seconds it checks each enabled emulator. It counts as open once its process
-# has had an oom_score_adj of OPEN_ADJ or less (in the foreground, or visible on the
-# second screen) on OPEN_CHECKS checks in a row, and stays open while the adj is below
-# CLOSE_ADJ; it is closed when the adj is CLOSE_ADJ or more or the process is gone. A
-# process that only wakes up in the background (Android gives a content provider or a
-# broadcast its caller's adj for a moment) never counts. SETTLE seconds after a close it runs
+# Every few seconds it checks each enabled emulator. It counts as open once one of its
+# processes (the package's own, or one named <package>:<name> such as Peanuts Native's
+# ":game", where the game runs while the package's own process sits cached) has had an
+# oom_score_adj of OPEN_ADJ or less (in the foreground, or visible on the second screen) on
+# OPEN_CHECKS checks in a row, and stays open while one is below CLOSE_ADJ; it is closed
+# when none is, or they are all gone. A process that only wakes up in the background
+# (Android gives a content provider or a broadcast its caller's adj for a moment) never
+# counts. SETTLE seconds after a close it runs
 # "savescript_ctl.sh now <emu> close"; while an emulator stays open it runs
 # "now <emu> interval" every INTERVAL minutes. An emulator being restored is left alone.
 #
@@ -108,11 +110,12 @@ wait_for() {
 boot_done() { [ "$(getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; }
 storage_up() { reload_conf; storage_ready; }
 
-# Package $1's processes -> 2 a process at OPEN_ADJ or less (foreground), 1 one below
-# CLOSE_ADJ, 0 none (closed).
+# Package $1's processes (its own, from pidof, and its <package>:<name> ones, from the
+# process list check_all takes) -> 2 a process at OPEN_ADJ or less (foreground), 1 one
+# below CLOSE_ADJ, 0 none (closed).
 app_state() {
   ast=0
-  for p in $(pidof "$1" 2>/dev/null); do
+  for p in $(pidof "$1" 2>/dev/null) $(awk -v n="$1:" 'index($2, n) == 1 { print $1 }' "$W/procs" 2>/dev/null); do
     adj=$(cat "$R$PROC/$p/oom_score_adj" 2>/dev/null)
     case $adj in ''|-|*[!0-9-]*) continue ;; esac
     [ "$adj" -le "$OPEN_ADJ" ] && return 2
@@ -177,6 +180,8 @@ check_emu() {
 check_all() {
   reload_conf
   enabled_emus > "$WS/emus"
+  # Once per check: the processes with a ":" in their name (PID NAME), for app_state.
+  ps -A -o PID,NAME 2>/dev/null | awk '$1 ~ /^[0-9]+$/ && index($2, ":") { print $1, $2 }' > "$W/procs"
   while IFS= read -r em; do check_emu "$em"; done < "$WS/emus"
   trim_log
 }
