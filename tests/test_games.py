@@ -546,6 +546,118 @@ def test_eden_groups_a_title_across_users(device):
     assert len(u) == 3
 
 
+# ---- Switch names (#61) ------------------------------------------------------------------------
+
+ANDROID_DATA = f"{MEDIA}/Android/data"
+PEANUTS = f"{ANDROID_DATA}/dev.nxnative.android.peanuts/files"
+BANANA = f"{ANDROID_DATA}/dev.bananative.android/files"
+EDEN_FILES = f"{ANDROID_DATA}/dev.eden.eden_emulator.nightly/files"
+SMASH, BAYO, BAYO2, MK8D, ARCEUS, POKOPIA, NONE = (
+    "01006A800016E000", "010076F0049A2000", "01007960049A0000", "0100152000022000", "01001F5010DFA000",
+    "0400A3A01EE4C000", "0100B7C00933A000")
+
+
+def pack_tsv(tid, name):
+    """packs/<tid>/pack.tsv as Peanuts and Banana Native write it."""
+    return (f"format\t1\ntitle_id\t{tid}\nname\t{name}\nversion\t2031616\ntarget\tandroid\n"
+            f"modules\tmain subsdk0 sdk\nromfs\t{name}.nup:update/2031616/romfs\nmade_by\tapp 0.1.11\n")
+
+
+def library_json(entries):
+    """Peanuts' ctl/library.json (pretty printed like on the Thor; names given as JSON text)."""
+    items = ",\n".join(
+        f'    {{\n      "title_id": "{tid}",\n      "name": "{name}",\n      "state": "ready",\n      "listed": true,\n'
+        f'      "game": "/storage/emulated/0/ROMs/switch/x.nup",\n      "has_companion": true,\n'
+        f'      "companion": {{\n        "package": "X",\n        "version": "1.0.2"\n      }}\n    }}'
+        for tid, name in entries)
+    return f'{{\n  "schema": 1,\n  "written": 1796523048582,\n  "library": [\n{items}\n  ]\n}}\n'
+
+
+def eden_config(dirs):
+    """config.ini with Eden's [UI] game folders: (path, deep_scan) pairs."""
+    lines = ["[Data%20Storage]", "gamecard_path=", "", "[UI]", f"Paths\\gamedirs\\size={len(dirs)}"]
+    for i, (path, deep) in enumerate(dirs, 1):
+        lines += [f'Paths\\gamedirs\\{i}\\path="{path}"', f"Paths\\gamedirs\\{i}\\deep_scan\\default=false",
+                  f"Paths\\gamedirs\\{i}\\deep_scan={'true' if deep else 'false'}"]
+    lines += ["Paths\\nand_directory=/storage/emulated/0/Android/data/dev.eden.eden_emulator.nightly/files/nand", "",
+              "[Android]", "first_open=false", ""]
+    return "\r\n".join(lines)
+
+
+def eden_saves(device, *tids):
+    for tid in tids:
+        put(device, f"{EDEN}/0000000000000000/{USER1}/{tid}/save", tid)
+
+
+def switch_names(device):
+    return {r["key"]: r["name"] for r in run_games(device) if r["emu"] == "eden_nightly" and r["kind"] == "save"}
+
+
+def test_switch_names_from_the_native_ports_and_game_files(device):
+    example(device, "eden_nightly")
+    eden_saves(device, SMASH, BAYO, BAYO2, MK8D, ARCEUS, POKOPIA, NONE)
+    # 1. Peanuts and Banana packs, then Peanuts' library.json (an escaped é and quotes).
+    put(device, f"{PEANUTS}/packs/{SMASH}/pack.tsv", pack_tsv(SMASH, "Super Smash Bros. Ultimate"))
+    put(device, f"{PEANUTS}/packs/{SMASH}/main.orig.bin", "x")
+    put(device, f"{BANANA}/packs/{POKOPIA}/pack.tsv", pack_tsv(POKOPIA, "Pokémon Pokopia"))
+    put(device, f"{PEANUTS}/ctl/library.json", library_json([
+        (SMASH, "Not this one"), (BAYO, 'Bayonetta \\"Climax\\" 100% \\\\ Edition'), (BAYO2, "Bayonetta 2 Pok\\u00e9mon")]))
+    # 2. [title id] file names in Eden's game folders: a content:// folder scanned deep, a
+    # plain path scanned at the top only, and one outside the allowed places.
+    put(device, f"{EDEN_FILES}/config/config.ini", eden_config([
+        ("content://com.android.externalstorage.documents/tree/primary%3AROMs%2Fswitch", True),
+        ("/storage/emulated/0/Games/nx", False),
+        (f"/data/data/com.other.app/files", True),
+    ]))
+    roms = f"{MEDIA}/ROMs/switch"
+    put(device, f"{roms}/Mario Kart 8 Deluxe/Mario Kart 8 Deluxe [0100152000022800][v1507328][US][Up v4.0.1].nsz")
+    put(device, f"{roms}/Mario Kart 8 Deluxe/Mario Kart 8 Deluxe.nup")
+    put(device, f"{roms}/Super Smash Bros. Ultimate [01006A800016E000][v0].nsp")
+    put(device, f"{MEDIA}/Games/nx/Pokémon Legends: Arceus [01001F5010DFA000][v0].nsp")
+    put(device, f"{MEDIA}/Games/nx/deeper/Something Else [0100B7C00933A000][v0].nsp")
+    put(device, f"/data/data/com.other.app/files/Secret [0100B7C00933A000].nsp")
+    names = switch_names(device)
+    assert names[SMASH] == "Super Smash Bros. Ultimate"  # the pack wins over library.json and files
+    assert names[POKOPIA] == "Pokémon Pokopia"
+    assert names[BAYO] == 'Bayonetta "Climax" 100% \\ Edition'
+    assert names[BAYO2] == "Bayonetta 2 Pokémon"
+    assert names[MK8D] == "Mario Kart 8 Deluxe"  # the update's file names its base game
+    assert names[ARCEUS] == "Pokémon Legends: Arceus"
+    assert names[NONE] == "-"  # only deeper in a top-only folder, or in another app's folder
+
+
+def test_switch_base_game_file_wins_over_its_update(device):
+    example(device, "eden_nightly")
+    eden_saves(device, MK8D)
+    put(device, f"{EDEN_FILES}/config/config.ini",
+        eden_config([("content://com.android.externalstorage.documents/tree/primary%3AROMs%2Fswitch", True)]))
+    put(device, f"{MEDIA}/ROMs/switch/a/MK8 Update [0100152000022800][v1].nsp")
+    put(device, f"{MEDIA}/ROMs/switch/b/Mario Kart 8 Deluxe [0100152000022000][v0].nsp")
+    put(device, f"{MEDIA}/ROMs/switch/c/DLC Pack [0100152000023001][v0].nsp")
+    assert switch_names(device)[MK8D] == "Mario Kart 8 Deluxe"
+
+
+def test_switch_names_without_the_native_ports_or_game_folders(device):
+    example(device, "eden_nightly")
+    eden_saves(device, SMASH, NONE)
+    assert switch_names(device) == {SMASH: "-", NONE: "-"}
+    # The lookup table was made once, read only.
+    assert os.listdir(device.dev(f"{ANDROID_DATA}")) == ["dev.eden.eden_emulator.nightly"]
+
+
+def test_switch_name_lookup_is_cached_per_run(device):
+    example(device, "eden_nightly")
+    eden_saves(device, SMASH, BAYO, NONE)
+    put(device, f"{PEANUTS}/packs/{SMASH}/pack.tsv", pack_tsv(SMASH, "Super Smash Bros. Ultimate"))
+    put(device, f"{EDEN_FILES}/config/config.ini",
+        eden_config([("content://com.android.externalstorage.documents/tree/primary%3AROMs%2Fswitch", True)]))
+    put(device, f"{MEDIA}/ROMs/switch/Bayonetta [010076F0049A2000][v0].nsp")
+    device.passthrough("find")
+    assert switch_names(device) == {SMASH: "Super Smash Bros. Ultimate", BAYO: "Bayonetta", NONE: "-"}
+    # Three titles looked up, the game folder searched once.
+    assert len([c for c in device.shim_calls() if c.startswith("find ") and "/ROMs/switch" in c]) == 1
+
+
 # ---- several emulators, sorting ---------------------------------------------------------------
 
 
