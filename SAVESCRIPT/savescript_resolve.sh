@@ -288,6 +288,172 @@ sb_res_nxnative_saves() {
   return 0
 }
 
+# ---- PC games (GameHub Lite, GameNative): Wine prefixes ----------------------
+# Each app keeps one Wine prefix (a fake Windows C: drive) per container or per game,
+# all in its own private folder (seen on the user's Thor):
+#   GameHub Lite  files/usr/home/containers/<n>/drive_c
+#                 files/usr/home/virtual_containers/<id>/drive_c (Wine user steamuser)
+#   GameNative    files/imagefs_shared/home/<xuser-STEAM_<appid>|xuser-CUSTOM_GAME_<n>>/.wine/drive_c
+#                 (Wine user xuser; files/imagefs/home is a link to imagefs_shared/home)
+# GameHub's components/ and GameNative's proton/*/base_prefix and components/ are
+# templates with no saves and are never read. A prefix links to the whole device
+# (dosdevices/z: is /), so no link is ever followed: every folder printed has no link
+# anywhere below /data/data/<package>, and links inside a save folder are left out.
+#
+# sb_res_wine_saves prints the save folders themselves, from an allow-list (the rest of
+# a prefix is never read):
+#   users/<user>/AppData/Roaming/<X>, AppData/Local/<X>, AppData/LocalLow/<X>
+#   users/<user>/Documents/<X>, Documents/My Games/<X> (any case), Saved Games/<X>
+#   users/Public/Documents/<X>
+#   AppData/Roaming/<GSE Saves or Goldberg*>/<Y>, one per game (not "settings")
+#   Program Files (x86)/Steam/userdata/<steam id>/<appid> (and Program Files/...)
+# Left out: Microsoft, Temp, CEF, AppData/Local/Steam, Documents/Downloads, Music,
+# Pictures, Templates, Videos, files directly in those folders (dd_vcredist*.txt), any
+# <X> with "cache" or "crash" in its name, and Steam's appids 7 (client config), 760
+# (screenshots) and 241100 (controller configs). Inside a save folder, links and
+# folders named *cache*, CrashDumps, Crashes, Crash Reports or CrashReports are printed
+# as "-<path>" to leave them out. A container whose name has a ":" is skipped (":" ends
+# the container in a games key), and a folder whose name has a tab, newline or carriage
+# return is printed as a "!" line instead, which the control script logs as an error.
+
+SBR_WINE_DENY=' microsoft temp cef '
+SBR_WINE_DOCS_DENY=' downloads music pictures templates videos '
+SBR_TAB=$(printf '\t')
+SBR_CR=$(printf '\r')
+SBR_NL='
+'
+
+# True when no part of device path $2 below device folder $1 is a link.
+sbr_no_link() {
+  _sbr_lb=${SB_ROOT:-}$1; _sbr_lr=${2#"$1"}; _sbr_lr=${_sbr_lr#/}
+  while [ -n "$_sbr_lr" ]; do
+    _sbr_lb=$_sbr_lb/${_sbr_lr%%/*}
+    [ -L "$_sbr_lb" ] && return 1
+    case $_sbr_lr in */*) _sbr_lr=${_sbr_lr#*/} ;; *) _sbr_lr= ;; esac
+  done
+  return 0
+}
+
+sbr_lower() { printf '%s\n' "$1" | tr 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' 'abcdefghijklmnopqrstuvwxyz'; }
+
+# True when $1 has a tab, a newline or a carriage return.
+sbr_has_ctrl() {
+  case $1 in *"$SBR_TAB"*|*"$SBR_NL"*|*"$SBR_CR"*) return 0 ;; esac
+  return 1
+}
+
+# True when $1 is a folder (host path) and not a link.
+sbr_real_dir() { [ -d "$1" ] && [ ! -L "$1" ]; }
+
+# The drive_c folders (device paths) of package $1's prefixes.
+sbr_wine_prefixes() {
+  _sbr_wb=/data/data/$1
+  for _sbr_wd in "${SB_ROOT:-}$_sbr_wb/files/usr/home/containers"/* \
+      "${SB_ROOT:-}$_sbr_wb/files/usr/home/virtual_containers"/* \
+      "${SB_ROOT:-}$_sbr_wb/files/imagefs_shared/home"/*; do
+    case $_sbr_wd in
+      */files/imagefs_shared/home/*) _sbr_wc=$_sbr_wd/.wine/drive_c ;;
+      *) _sbr_wc=$_sbr_wd/drive_c ;;
+    esac
+    [ -d "$_sbr_wc" ] || continue
+    case ${_sbr_wd##*/} in *:*) continue ;; esac
+    _sbr_wc=${_sbr_wc#"${SB_ROOT:-}"}
+    if sbr_has_ctrl "$_sbr_wc"; then
+      printf '!skipped a container with a tab or newline in its name in %s\n' "$_sbr_wb/files"
+      continue
+    fi
+    sbr_no_link "$_sbr_wb" "$_sbr_wc" && printf '%s\n' "$_sbr_wc"
+  done
+  return 0
+}
+
+# Prints save folder $1 (a device path, its parent $2 already checked for links) and
+# the "-" lines for what's left out inside it, or a "!" line when it can't be listed.
+sbr_wine_unit() {
+  _sbr_uh=${SB_ROOT:-}$1
+  sbr_real_dir "$_sbr_uh" || return 0
+  if sbr_has_ctrl "$1"; then
+    printf '!skipped a folder with a tab or newline in its name in %s\n' "$2"
+    return 0
+  fi
+  printf '%s\n' "$1"
+  find "$_sbr_uh" -mindepth 1 \( -type l -o -type d \( -iname '*cache*' -o -iname crashdumps \
+      -o -iname crashes -o -iname 'crash reports' -o -iname crashreports \) -prune \) -print 2>/dev/null |
+    while IFS= read -r _sbr_ux; do
+      # A name with a glob character can't be an exclude pattern, and one with a
+      # newline comes in pieces: those stay in (a link is never followed anyway).
+      case $_sbr_ux in "$_sbr_uh"/*) ;; *) continue ;; esac
+      case $_sbr_ux in *[][*?\\]*) continue ;; esac
+      sbr_cut "$_sbr_ux"
+    done
+}
+
+# One unit per <X> folder in device folder $1, but those named in $2 (lowercase names
+# between spaces) and those with cache or crash in their name.
+sbr_wine_each() {
+  sbr_real_dir "${SB_ROOT:-}$1" || return 0
+  for _sbr_eh in "${SB_ROOT:-}$1"/*; do
+    sbr_real_dir "$_sbr_eh" || continue
+    _sbr_en=$(sbr_lower "${_sbr_eh##*/}")
+    case $2 in *" $_sbr_en "*) continue ;; esac
+    case $_sbr_en in *cache*|*crash*) continue ;; esac
+    case $_sbr_en in
+      'gse saves'|goldberg*)
+        # Emulated Steam saves: one unit per game folder (its appid).
+        for _sbr_gh in "$_sbr_eh"/*; do
+          sbr_real_dir "$_sbr_gh" || continue
+          [ "$(sbr_lower "${_sbr_gh##*/}")" = settings ] && continue
+          sbr_wine_unit "${_sbr_gh#"${SB_ROOT:-}"}" "$1"
+        done ;;
+      *) sbr_wine_unit "${_sbr_eh#"${SB_ROOT:-}"}" "$1" ;;
+    esac
+  done
+}
+
+# The save folders of prefix drive_c $1 (a device path).
+sbr_wine_drive() {
+  for _sbr_dh in "${SB_ROOT:-}$1/users"/*; do
+    sbr_real_dir "$_sbr_dh" || continue
+    _sbr_du=${_sbr_dh#"${SB_ROOT:-}"}
+    if [ "${_sbr_du##*/}" = Public ]; then
+      sbr_wine_each "$_sbr_du/Documents" "$SBR_WINE_DOCS_DENY"
+      continue
+    fi
+    if sbr_real_dir "$_sbr_dh/AppData"; then
+      sbr_wine_each "$_sbr_du/AppData/Roaming" "$SBR_WINE_DENY"
+      sbr_wine_each "$_sbr_du/AppData/Local" "$SBR_WINE_DENY steam "
+      sbr_wine_each "$_sbr_du/AppData/LocalLow" "$SBR_WINE_DENY"
+    fi
+    if sbr_real_dir "$_sbr_dh/Documents"; then
+      for _sbr_dg in "$_sbr_dh/Documents"/*; do
+        sbr_real_dir "$_sbr_dg" && [ "$(sbr_lower "${_sbr_dg##*/}")" = 'my games' ] &&
+          sbr_wine_each "${_sbr_dg#"${SB_ROOT:-}"}" ' '
+      done
+      sbr_wine_each "$_sbr_du/Documents" "$SBR_WINE_DOCS_DENY my games "
+    fi
+    sbr_wine_each "$_sbr_du/Saved Games" ' '
+  done
+  for _sbr_ds in "Program Files (x86)" "Program Files"; do
+    _sbr_dsd=$1/$_sbr_ds/Steam/userdata
+    sbr_real_dir "${SB_ROOT:-}$_sbr_dsd" && sbr_no_link "$1" "$_sbr_dsd" || continue
+    for _sbr_dh in "${SB_ROOT:-}$_sbr_dsd"/*/*; do
+      sbr_real_dir "$_sbr_dh" && sbr_real_dir "${_sbr_dh%/*}" || continue
+      case ${_sbr_dh##*/} in ''|*[!0-9]*|7|760|241100) continue ;; esac
+      sbr_wine_unit "${_sbr_dh#"${SB_ROOT:-}"}" "$_sbr_dsd"
+    done
+  done
+}
+
+sb_res_wine_saves() {
+  sbr_wine_prefixes "$1" | while IFS= read -r _sbr_wp; do
+    case $_sbr_wp in
+      '!'*) printf '%s\n' "$_sbr_wp" ;;
+      *) sbr_wine_drive "$_sbr_wp" ;;
+    esac
+  done
+  return 0
+}
+
 # ---- Game scanners (the games command) -------------------------------------
 #
 # sb_games_<name> <package> <saves|states> <folder> lists the units in one of an
@@ -567,6 +733,43 @@ sb_games_nxnative() {
     case $_sbr_nk in $SBR_H8$SBR_H8) sbr_unit "$_sbr_nk" save "$_sbr_nd" ;; esac
   done
   sbr_games_shared saves "${SB_ROOT:-}$3"
+}
+
+# ---- PC games (GameHub Lite, GameNative) ----
+# Each folder sb_res_wine_saves prints is one unit of kind pc, keyed
+#   <container>:<path in drive_c>
+# The container is containers/<n> or virtual_containers/<id> (GameHub Lite) or the
+# home folder's name, xuser-STEAM_<appid> or xuser-CUSTOM_GAME_<n> (GameNative); it
+# never has a ":". The path in drive_c leaves out users/<Wine user>/, so the same
+# game's key ends the same in both apps (steamuser, xuser): AppData/Roaming/Balatro,
+# Documents/My Games/NieR_Automata. users/Public stays (users/Public/Documents/<X>), and
+# so does Program Files (x86)/Steam/userdata/<steam id>/<appid>. Example:
+#   virtual_containers/7281:AppData/Roaming/Balatro
+sb_games_wine() {
+  [ "$2" = saves ] || return 0
+  _sbr_pk=$(sbr_wine_key "$1" "$3") && sbr_unit "$_sbr_pk" pc "${SB_ROOT:-}$3"
+  return 0
+}
+
+# $1 package, $2 a save folder's device path -> its key. Fails for a path outside the
+# prefixes sb_res_wine_saves reads.
+sbr_wine_key() {
+  _sbr_kf=/data/data/$1/files
+  case $2 in
+    "$_sbr_kf"/usr/home/containers/*/drive_c/?*) _sbr_kr=${2#"$_sbr_kf"/usr/home/}; _sbr_kc=containers/ ;;
+    "$_sbr_kf"/usr/home/virtual_containers/*/drive_c/?*) _sbr_kr=${2#"$_sbr_kf"/usr/home/}; _sbr_kc=virtual_containers/ ;;
+    "$_sbr_kf"/imagefs_shared/home/*/.wine/drive_c/?*) _sbr_kr=${2#"$_sbr_kf"/imagefs_shared/home/}; _sbr_kc= ;;
+    *) return 1 ;;
+  esac
+  _sbr_kr=${_sbr_kr#"$_sbr_kc"}
+  _sbr_kc=$_sbr_kc${_sbr_kr%%/*}; _sbr_kr=${_sbr_kr#*/}
+  case $_sbr_kr in .wine/drive_c/*) _sbr_kr=${_sbr_kr#.wine/} ;; esac
+  case $_sbr_kr in drive_c/?*) _sbr_kr=${_sbr_kr#drive_c/} ;; *) return 1 ;; esac
+  case $_sbr_kr in
+    users/Public/*) ;;
+    users/*/?*) _sbr_kr=${_sbr_kr#users/*/} ;;
+  esac
+  printf '%s:%s\n' "$_sbr_kc" "$_sbr_kr"
 }
 
 # ---- Switch (Eden, Citron, Sudachi, yuzu) ----

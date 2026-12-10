@@ -27,7 +27,7 @@ States are only backed up when `STATES=1`.
 Default `ENABLED` list:
 
 ```
-ENABLED=retroarch,ppsspp,ppssppduo,ppsspp_free,dolphin,duckstation,aethersx2,azahar,azaharplus,melonds,eden,eden_nightly,peanuts,bananative
+ENABLED=retroarch,ppsspp,ppssppduo,ppsspp_free,dolphin,duckstation,aethersx2,azahar,azaharplus,melonds,eden,eden_nightly,peanuts,bananative,gamehub_lite,gamenative
 ```
 
 ## Defaults
@@ -48,6 +48,8 @@ ENABLED=retroarch,ppsspp,ppssppduo,ppsspp_free,dolphin,duckstation,aethersx2,aza
 | eden | dev.eden.eden_emulator | `.../files/nand/user/save` | none | Fixed path. Switch emulators have no save states. | Verified: Eden source (package) |
 | eden_nightly | dev.eden.eden_emulator.nightly | `.../files/nand/user/save` | none | Fixed path. | Verified: Eden source, folders on a Thor |
 | peanuts | dev.nxnative.android.peanuts | `.../files/saves` | none | Fixed path (`@nxnative_saves`). Peanuts Native runs Switch games recompiled for Android. A game runs in a second process, `dev.nxnative.android.peanuts:game`, while the app's own process waits in the background; the watcher counts both. One folder per game's title id, plus `<title id>_device` and the `.work` copies the app writes into and swaps in on a commit; the `.lock` files beside them are left out. The games (`.nup` files in `ROMs/switch`), the app's `packs` and other folders aren't saves and are never backed up. | Verified: folders, launch logs and processes on a Thor |
+| gamehub_lite | gamehub.lite | save folders in each Wine prefix (see [PC games](#pc-games)) | none | `@wine_saves`: every `files/usr/home/containers/<n>/drive_c` and `files/usr/home/virtual_containers/<id>/drive_c`. `components/` holds templates and is never read. | Verified: folders on a Thor (GameHub Lite 5.1.4) |
+| gamenative | app.gamenative | save folders in each Wine prefix (see [PC games](#pc-games)) | none | `@wine_saves`: every `files/imagefs_shared/home/<home>/.wine/drive_c` (`xuser-STEAM_<appid>`, `xuser-CUSTOM_GAME_<n>`). `files/imagefs/home` links there and isn't followed; `proton/*/base_prefix` and `components/` are templates and never read. | Verified: folders on a Thor (GameNative 1.4.0) |
 | bananative | dev.bananative.android | `.../files/saves` | none | Same as peanuts, for Banana Native's Switch 2 games (`.nup` files in `ROMs/switch2`), with its game in `dev.bananative.android:game`. | Verified: folders, launch logs and processes on a Thor; the `:game` process from its manifest |
 
 `...` is `/data/media/0/Android/data/<package>`.
@@ -71,7 +73,30 @@ emulators are listed as one `_shared` entry per folder.
 | melonDS | file name without `.sav` | the `.sav` and its `.mlN` states | the file name | none; nothing else is listed (the custom save folder can hold ROMs) |
 | NetherSX2, DuckStation | card file name (`Mcd001.ps2`), kind `card`; states by serial (`SCUS-97330`) | | | |
 | Eden and other Switch emulators | title id (`01006A800016E000`) | the title's folder for every user | Peanuts Native's or Banana Native's `packs/<title id>/pack.tsv`, then Peanuts' `ctl/library.json`, then a game file named `... [<title id>]...` in the game folders from Eden's `config/config.ini` (an update's `...800` id names its `...000` base game; folders outside internal storage and SD cards are skipped). Eden's own game list is private to the app and isn't read | the rest of `nand/user/save` |
+| GameHub Lite, GameNative (kind `pc`) | `<container>:<folder in drive_c>` without `users/<Wine user>/` (`virtual_containers/7281:AppData/Roaming/Balatro`, `xuser-STEAM_2379780:Program Files (x86)/Steam/userdata/352814189/2379780`) | one save folder | the folder's name | none |
 | Peanuts Native, Banana Native | title id (`0100152000022000`, `0400C3F00006E000`) | `<title id>`, `<title id>_device` and their `.work` copies | the same Switch name lookup as Eden | anything else in `saves` (the `.lock` files are left out) |
+
+## PC games
+
+GameHub Lite and GameNative keep a Wine prefix (a fake Windows `C:` drive, `drive_c`) per
+container or game. In each, only these folders are listed, one unit each (`<user>` is the Wine
+user, `steamuser` in GameHub Lite and `xuser` in GameNative):
+
+| Folder | Left out |
+|---|---|
+| `users/<user>/AppData/Roaming/<X>`, `AppData/Local/<X>`, `AppData/LocalLow/<X>` | `Microsoft`, `Temp`, `CEF`, `AppData/Local/Steam` |
+| `users/<user>/Documents/<X>`, `Documents/My Games/<X>` (any case) | `Downloads`, `Music`, `Pictures`, `Templates`, `Videos` |
+| `users/<user>/Saved Games/<X>`, `users/Public/Documents/<X>` | |
+| `AppData/Roaming/GSE Saves/<appid>`, `AppData/Roaming/Goldberg*/<X>` | their `settings` folder |
+| `Program Files (x86)/Steam/userdata/<id>/<appid>` (or `Program Files`) | appids 7, 760 and 241100 (Steam's own config, screenshots, controller configs) |
+
+Files directly in those folders (`dd_vcredist*.txt` logs) aren't listed, nor any `<X>` with
+`cache` or `crash` in its name. Inside a listed folder, links and folders named `*cache*`,
+`CrashDumps`, `Crashes`, `Crash Reports` or `CrashReports` are left out. No link is followed
+anywhere: a prefix's `dosdevices/z:` points at the whole device. A container whose name has a
+`:` is skipped, and a folder whose name has a tab or newline is logged as an error and
+skipped. `PC_MAX_MB` and `PC_STEAM_CLOUD` (README, "PC games") decide which chosen units a
+backup takes.
 
 ## Not enabled (UNVERIFIED)
 
