@@ -85,9 +85,11 @@ changed. `all` (the default) lists the enabled emulators. Every line is tab sepa
   `_shared` too.
 - `bytes` is the total size of the game's files, `modified` the newest one's time, `path`
   its main save folder or file, `name` its title (UTF-8) where SaveScript can read one: the
-  Wii save banner, the GameCube save comment, the 3DS extdata icon, PSP `PARAM.SFO`, or the
-  file name for RetroArch and melonDS. Japanese GameCube saves, PS2 cards and Switch saves
-  show `-`.
+  Wii save banner, the GameCube save comment, the 3DS extdata icon, PSP `PARAM.SFO`, the
+  file name for RetroArch and melonDS, and for Switch games the name Peanuts Native or Banana
+  Native has for that title id, or a game file named with `[<title id>]` in Eden's game
+  folders (an update's file names its base game). Japanese GameCube saves, PS2 cards and
+  Switch games found in neither show `-`.
 
 Files left out by `EXCLUDE_` lines and Azahar's save-only rules are never listed, and neither
 is installed Wii content. `docs/emulators.md` lists each emulator's keys.

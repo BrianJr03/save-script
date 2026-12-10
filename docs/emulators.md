@@ -68,7 +68,7 @@ emulators are listed as one `_shared` entry per folder.
 | RetroArch | path in the save folder without the extension (`mGBA/<name>`) | `.srm`, `.rtc` and other files of the game, its `.state*` files | the file name | a core's own folders |
 | melonDS | file name without `.sav` | the `.sav` and its `.mlN` states | the file name | none; nothing else is listed (the custom save folder can hold ROMs) |
 | NetherSX2, DuckStation | card file name (`Mcd001.ps2`), kind `card`; states by serial (`SCUS-97330`) | | | |
-| Eden and other Switch emulators | title id (`01006A800016E000`) | the title's folder for every user | | the rest of `nand/user/save` |
+| Eden and other Switch emulators | title id (`01006A800016E000`) | the title's folder for every user | Peanuts Native's or Banana Native's `packs/<title id>/pack.tsv`, then Peanuts' `ctl/library.json`, then a game file named `... [<title id>]...` in the game folders from Eden's `config/config.ini` (an update's `...800` id names its `...000` base game; folders outside internal storage and SD cards are skipped). Eden's own game list is private to the app and isn't read | the rest of `nand/user/save` |
 
 ## Not enabled (UNVERIFIED)
 

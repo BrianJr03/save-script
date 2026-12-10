@@ -77,7 +77,7 @@ games_walk() {
 }
 
 # od's decimal bytes on stdin -> a printf format (octal escapes, %%, \\) for awk.
-GAMES_ENC='
+GAMES_ENC_FN='
   function o(v) { return sprintf("\\%03o", v) }
   function ch(c,  s) { s = sprintf("%c", c); if (s == "\\") return "\\\\"; if (s == "%") return "%%"; return s }
   function enc(c) {
@@ -87,6 +87,16 @@ GAMES_ENC='
     if (c < 65536) return o(224 + int(c / 4096)) o(128 + int(c / 64) % 64) o(128 + c % 64)
     return o(240 + int(c / 262144)) o(128 + int(c / 4096) % 64) o(128 + int(c / 64) % 64) o(128 + c % 64)
   }
+  function esc(s,  r, i, c) {
+    r = ""
+    for (i = 1; i <= length(s); i++) {
+      c = substr(s, i, 1)
+      if (c < " " || c == "\177") c = " "
+      r = r ((c == "\\") ? "\\\\" : (c == "%") ? "%%" : c)
+    }
+    return r
+  }'
+GAMES_ENC=$GAMES_ENC_FN'
   { for (i = 1; i <= NF; i++) b[n++] = $i + 0 }'
 
 # Prints the printf format $1 as text, trimmed. The leading space keeps a name that
@@ -155,9 +165,122 @@ games_name() {
       [ -n "$n" ] || n=$(games_text "$R$4/icon" 8 128 le)
       printf '%s\n' "$n" ;;
     ppsspp:sfo) [ -f "$R$4/PARAM.SFO" ] && games_sfo_title "$R$4/PARAM.SFO" ;;
+    switch:*) games_switch_name "$2" ;;
     retroarch:*) printf '%s\n' "${2##*/}" ;;
     melonds:*) printf '%s\n' "$2" ;;
   esac
+}
+
+# ---- Switch game names ----
+# games_switch_name <title id> prints a Switch game's name, or nothing. Switch saves only
+# carry the title id (Eden's, and the native ports' saves/<title id>), so it is looked up
+# in, first match wins:
+#   1. Peanuts Native's and Banana Native's packs/<title id>/pack.tsv ("name" line), then
+#      Peanuts' ctl/library.json;
+#   2. game files named with "[<title id>]" in the game folders of Eden (and Citron,
+#      Sudachi, yuzu): config/config.ini [UI] Paths\gamedirs\<n>\path (content:// tree
+#      URIs decoded) and deep_scan. A base game's file ("...000]") wins over an update's
+#      ("...800]", named for its base game). Folders outside internal storage and SD cards
+#      are skipped.
+# Eden's own game list is kept in its private shared_prefs, which hasn't been seen on a
+# device, so it isn't read. Read only; the table is built once per run in $W/switch_names
+# (title id, then the name as a printf format).
+GAMES_NX_PKGS="dev.nxnative.android.peanuts dev.bananative.android"
+GAMES_EDEN_PKGS="dev.eden.eden_emulator dev.eden.eden_emulator.nightly org.citron.citron_emu org.sudachi.sudachi_emu org.yuzu.yuzu_emu"
+
+games_switch_name() {
+  [ -f "$W/switch_names" ] || games_switch_table > "$W/switch_names" 2>/dev/null
+  gsn=$(awk -F '\t' -v k="$(printf '%s' "$1" | tr abcdef ABCDEF)" '$1 == k { print $2; exit }' "$W/switch_names")
+  [ -n "$gsn" ] && games_print "$gsn"
+}
+
+games_switch_table() {
+  gsd=$R/data/media/0/Android/data
+  {
+    for gsp in $GAMES_NX_PKGS; do
+      for gsf in "$gsd/$gsp/files/packs"/*/pack.tsv; do
+        [ -f "$gsf" ] && LC_ALL=C awk -F '\t' "$GAMES_ENC_FN"'
+          { sub(/\r$/, "") } $1 == "title_id" { t = $2 } $1 == "name" { n = $2 }
+          END { if (t != "" && n != "") print t "\t" esc(n) }' "$gsf"
+      done
+    done
+    [ -f "$gsd/dev.nxnative.android.peanuts/files/ctl/library.json" ] && games_switch_json "$gsd/dev.nxnative.android.peanuts/files/ctl/library.json"
+    games_switch_files
+  } | LC_ALL=C awk -F '\t' '$1 ~ /^[0-9A-Fa-f]+$/ && length($1) == 16 && $2 != "" { print toupper($1) "\t" $2 }'
+}
+
+# "title_id" / "name" pairs of library.json $1, JSON escapes decoded.
+games_switch_json() {
+  LC_ALL=C awk "$GAMES_ENC_FN"'
+    function hex(s,  i, v) { v = 0; for (i = 1; i <= 4; i++) v = v * 16 + index("0123456789abcdef", tolower(substr(s, i, 1))) - 1; return v }
+    function jfmt(s,  r, i, c, u, l) {
+      r = ""
+      for (i = 1; i <= length(s); i++) {
+        c = substr(s, i, 1)
+        if (c == "\\" && i < length(s)) {
+          c = substr(s, ++i, 1)
+          if (c == "u" && substr(s, i + 1, 4) ~ /^[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]$/) {
+            u = hex(substr(s, i + 1, 4)); i += 4
+            if (u >= 55296 && u < 56320 && substr(s, i + 1, 2) == "\\u" && substr(s, i + 3, 4) ~ /^[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]$/) {
+              l = hex(substr(s, i + 3, 4))
+              if (l >= 56320 && l < 57344) { u = 65536 + (u - 55296) * 1024 + (l - 56320); i += 6 }
+            }
+            if (u >= 55296 && u < 57344) u = 65533
+            r = r enc(u); continue
+          }
+          if (c == "n" || c == "t" || c == "r" || c == "b" || c == "f") c = " "
+        }
+        r = r esc(c)
+      }
+      return r
+    }
+    {
+      s = $0
+      while (match(s, /"(title_id|name)"[ \t]*:[ \t]*"([^"\\]|\\.)*"/)) {
+        kv = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH)
+        v = kv; sub(/^"[a-z_]*"[ \t]*:[ \t]*"/, "", v); sub(/"$/, "", v)
+        if (substr(kv, 2, 8) == "title_id") t = v
+        else if (t != "") { print t "\t" jfmt(v); t = "" }
+      }
+    }' "$1"
+}
+
+# Base games, then updates, from the "[<title id>]" file names in the Eden family's game
+# folders.
+games_switch_files() {
+  for gsp in $GAMES_EDEN_PKGS; do
+    gsi=$gsd/$gsp/files/config/config.ini
+    [ -f "$gsi" ] && awk '
+      { sub(/\r$/, "") }
+      /^\[/ { ui = ($0 == "[UI]"); next }
+      ui && index($0, "Paths\\gamedirs\\") == 1 {
+        r = substr($0, 16); n = substr(r, 1, index(r, "\\") - 1); r = substr(r, index(r, "\\") + 1)
+        if (substr(r, 1, 5) == "path=") {
+          v = substr(r, 6); sub(/^"/, "", v); sub(/"$/, "", v)
+          if (!(n in p)) o[++c] = n
+          p[n] = v
+        } else if (substr(r, 1, 10) == "deep_scan=") d[n] = substr(r, 11)
+      }
+      END { for (i = 1; i <= c; i++) if (p[o[i]] != "") print (d[o[i]] == "true" ? "deep" : "top") "\t" p[o[i]] }' "$gsi"
+  done | LC_ALL=C sort -u > "$W/switch_dirs"
+  [ -s "$W/switch_dirs" ] || return 0
+  (
+    . "$RESOLVER" > /dev/null 2>&1 || exit 0
+    while IFS="$TAB" read -r gsk gsu; do
+      gsa=$(sbr_saf_path "$gsu") && [ -n "$gsa" ] && gsa=$(real_path "$gsa") && path_allowed "$gsa" - || continue
+      if [ "$gsk" = deep ]; then find "$R$gsa" -type f; else find "$R$gsa" -maxdepth 1 -type f; fi
+    done < "$W/switch_dirs"
+  ) 2>/dev/null | LC_ALL=C awk "$GAMES_ENC_FN"'
+    BEGIN { h = "[0-9A-Fa-f]"; re = "\\[0" h h h h h h h h h h h h h h h "\\]" }
+    {
+      b = $0; sub(/.*\//, "", b)
+      if (!match(b, re)) next
+      t = toupper(substr(b, RSTART + 1, 16)); n = substr(b, 1, RSTART - 1); sub(/[ \t]+$/, "", n)
+      if (n == "") next
+      if (substr(t, 14) == "000") print t "\t" esc(n)
+      else if (substr(t, 14) == "800") up[++u] = substr(t, 1, 13) "000\t" esc(n)
+    }
+    END { for (i = 1; i <= u; i++) print up[i] }'
 }
 
 # Which unit each file of $W/gm (games_walk) belongs to: the scanner line in $W/units
