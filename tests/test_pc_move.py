@@ -345,3 +345,35 @@ def test_request_file_missing_or_bad(thor):
     refused(thor, "bad_args", "request")
     request(thor, f"SRC\tgamehub_lite\t{s}\nDST\tgamenative\t{GN_GTA}\n")
     refused(thor, "bad_args", "request")
+
+
+# ---- a snapshot made before #72 (folders no longer backed up) ----
+
+def test_copy_from_an_old_snapshot_skips_folders_no_longer_backed_up(device):
+    from test_pc_retired import OLD_FILES, ROCKSTAR, SNAP, old_snapshot
+    gamehub(device)
+    gamenative(device)
+    conf(device, "")
+    old_snapshot(device, OLD_FILES)
+    key = "virtual_containers/2551:AppData/Local/Rockstar Games/GTA IV"
+    dst = f"{gn_c(GN_GTA)}/{XUSER}/AppData/Local/Rockstar Games/GTA IV"
+    os.makedirs(device.dev(gn_c(GN_GTA) + f"/{XUSER}/AppData/Local"), exist_ok=True)
+    r = move(device, "gamehub_lite", SNAP, key, "gamenative", GN_GTA, "plan")
+    assert r.returncode == 0, plan_lines(device)
+    assert [f[1] for f in records(device, "FILE")] == ["Settings/SETTINGS.CFG"]
+    r = move(device, "gamehub_lite", SNAP, key, "gamenative", GN_GTA)
+    assert r.returncode == 0, device.log()
+    assert get_bytes(device, f"{dst}/Settings/SETTINGS.CFG") == OLD_FILES[f"{ROCKSTAR}/GTA IV/Settings/SETTINGS.CFG"]
+    assert not os.path.exists(device.dev(f"{gn_c(GN_GTA)}/{XUSER}/AppData/Local/Rockstar Games/Launcher"))
+    assert re.search(r" skip gamehub_lite 5 files no longer backed up \(", device.log(), re.M)
+    assert device.status()["state"].endswith("; 5 files in folders no longer backed up were left out")
+
+
+def test_a_retired_folder_cannot_be_copied(device):
+    from test_pc_retired import OLD_FILES, SNAP, old_snapshot
+    gamehub(device)
+    gamenative(device)
+    conf(device, "")
+    old_snapshot(device, OLD_FILES)
+    refused(device, "no_game", "gamehub_lite", SNAP, "virtual_containers/2551:AppData/Local/Rockstar Games/Launcher",
+            "gamenative", GN_GTA)

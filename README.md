@@ -270,7 +270,7 @@ format is at the top of `savescript_move.sh`. `move request [plan]` reads the ar
 `savescript_move_request.txt` next to the script instead (tab separated lines
 `SRC <src-emu> <snapshot-id> <key>`, `DST <dst-emu> <container>` and an optional
 `PROFILE <a> <b>`), for keys with spaces. The log line is
-`move <src-emu> <key> -> <dst-emu> <container> files=<n> pre=<id> warn=<none|steam_cloud|profile_mismatch>`.
+`move <src-emu> <key> -> <dst-emu> <container> files=<n> pre=<id> warn=<none|steam_cloud|profile_mismatch|steam_cloud,profile_mismatch>`.
 To undo a copy, restore the pre-move snapshot.
 
 ## Watcher

@@ -193,13 +193,14 @@ mv_prepare() {
   fmt=$(meta_field "$meta" format)
   [ -f "$meta" ] && case $fmt in tgz) [ -f "$rd/$2.tar.gz" ] ;; dir) [ -d "$rd/$2" ] ;; *) false ;; esac ||
     { mv_refuse no_snapshot "no snapshot $2 of $1"; return; }
+  pc_skip_reset
   pc_units "$meta"
   case $? in
     0) ;;
     1) mv_refuse unsafe_snapshot "${WHY%, nothing changed}"; return ;;
     *) mv_refuse no_game "${WHY%, nothing changed}"; return ;;
   esac
-  su=$(awk -F '\t' -v k="$3" '$4 == k { print $3; exit }' "$W/pcu")
+  su=$(awk -F '\t' -v k="$3" '$1 == "u" && $4 == k { print $3; exit }' "$W/pcu")
   [ -n "$su" ] || { mv_refuse no_game "snapshot $2 has no $3"; return; }
 
   # The target container and its Wine user.
@@ -213,8 +214,12 @@ mv_prepare() {
   fi
   [ "$1" = "$4" ] && [ "$su" = "$MV_TU" ] && { mv_refuse same_place "that is where the save came from; use restore"; return; }
 
-  # Unpack and check the whole snapshot privately, as a restore does.
-  awk -F '\t' '{ print substr($3, 2) }' "$W/pcu" | LC_ALL=C sort -u > "$W/roots"
+  # Unpack and check the whole snapshot privately, as a restore does. Folders a snapshot
+  # made before #72 holds but that are no longer backed up are left out (pc_skips); they
+  # are never part of the game being copied.
+  awk -F '\t' '$1 == "u" { print substr($3, 2) }' "$W/pcu" | LC_ALL=C sort -u > "$W/roots"
+  awk -F '\t' '$1 == "r" && !s[$3]++ { print $3 }' "$W/pcu" > "$W/pcskipk"
+  pc_skips "$meta"
   stage_snapshot "$rd" "$2" "$fmt"
   case $? in
     0) ;;
@@ -407,6 +412,13 @@ mv_go() {
   case ,$MV_WARN, in *,profile_mismatch,*)
     log "warn $MV_DST $MV_DC:${MV_KEY#*:} profile folders differ: $MV_NOTE"
     note="$note; profile folders differ ($MV_NOTE)" ;; esac
+  # Folders of the snapshot that are no longer backed up (pc_skips) were left out, as in
+  # a restore; they are never part of the game being copied.
+  if [ -s "$W/pcskipf" ]; then
+    nskip=$(wc -l < "$W/pcskipf" | tr -d ' ')
+    log "skip $MV_SRC $nskip files no longer backed up ($(awk 'NR > 1 { printf ", " } { printf "%s", $0 }' "$W/pcskipk"))"
+    note="$note; $nskip files in folders no longer backed up were left out"
+  fi
   log "move $MV_SRC $MV_KEY -> $MV_DST $MV_DC files=$RESTORED pre=$pre warn=${MV_WARN:-none}"
   mv_write done
   say "move: $name save copied from $MV_SRC to $MV_DST $MV_DC ($RESTORED files), pre-move snapshot $pre$note"
