@@ -169,7 +169,7 @@ def test_unsafe_snapshot_changes_nothing(saves, case):
     before = read(saves, f"{SAVES}/game one.srm")
     r = saves.run("restore", "fake", "2026-01-01_000000")
     assert r.returncode == 1
-    assert saves.log_lines()[-1].endswith("error fake unsafe snapshot")
+    assert re.search(r" error fake unsafe snapshot \(.+\)$", saves.log_lines()[-1]), saves.log()
     assert "unsafe snapshot, nothing changed" in saves.status()["state"]
     assert saves.snaps("fake") == ["2026-01-01_000000"]
     assert not calls(saves, "am "), "the emulator must not be stopped"
@@ -184,7 +184,7 @@ def test_unsafe_folder_snapshot_with_symlink(saves):
     os.makedirs(base)
     os.symlink("/etc", os.path.join(base, "link"))
     r = saves.run("restore", "fake", "2026-01-01_000000")
-    assert r.returncode == 1 and saves.log_lines()[-1].endswith("error fake unsafe snapshot")
+    assert r.returncode == 1 and " error fake unsafe snapshot (link or special file: " in saves.log_lines()[-1]
 
 
 def test_link_in_target_aborts_before_copy(saves, tmp_path):
@@ -378,7 +378,7 @@ def test_link_or_special_file_in_a_folder_snapshot_is_refused_before_the_stop(sa
         os.mkfifo(os.path.join(base, SAVES[1:], "pipe"))
     r = saves.run("restore", "fake", snap)
     assert r.returncode == 1
-    assert saves.log_lines()[-1].endswith("error fake unsafe snapshot"), saves.log()
+    assert " error fake unsafe snapshot (link or special file: " in saves.log_lines()[-1], saves.log()
     assert "unsafe snapshot, nothing changed (link or special file: " in saves.status()["state"]
     assert not calls(saves, "am "), "the emulator must not be stopped"
     assert read(saves, f"{SAVES}/game one.srm") == "edited"

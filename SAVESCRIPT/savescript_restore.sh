@@ -10,11 +10,13 @@
 
 # ---- prune ----
 
-# A snapshot id that prune may delete: YYYY-MM-DD_HHMMSS with an optional -prerestore.
+# A snapshot id that prune may delete: YYYY-MM-DD_HHMMSS with an optional -prerestore
+# or -premove.
 snap_id_ok() {
   case $1 in
     [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9]) return 0 ;;
     [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9]-prerestore) return 0 ;;
+    [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9]-premove) return 0 ;;
   esac
   return 1
 }
@@ -27,7 +29,8 @@ meta_field() {
 # Applies KEEP, KEEP_DAILY and the pre-restore rule to emulator $1. -> PRUNED
 # $2 = quiet: no log line when nothing was removed.
 # Keeps: the newest snapshot always; the KEEP latest; the newest of each day for the
-# last KEEP_DAILY days; every -prerestore snapshot younger than PRE_KEEP_DAYS days.
+# last KEEP_DAILY days; every -prerestore and -premove snapshot younger than
+# PRE_KEEP_DAYS days.
 prune_emu() {
   PRUNED=0
   pd=$R$DEST/$1
@@ -39,7 +42,7 @@ prune_emu() {
     snap_id_ok "$pid_" || continue
     t=$(meta_field "$pd/$m" time)
     case $t in ''|*[!0-9]*) t=0 ;; esac
-    case $pid_ in *-prerestore) pre=1 ;; *) pre=0 ;; esac
+    case $pid_ in *-prerestore|*-premove) pre=1 ;; *) pre=0 ;; esac
     printf '%s\t%s\t%s\n' "$pid_" "$t" "$pre" >> "$W/pcand"
   done < "$W/pmetas"
   awk -F '\t' -v now="$(date +%s)" -v keep="$KEEP" -v daily="$KEEP_DAILY" -v pdays="$PRE_KEEP_DAYS" '
@@ -91,7 +94,7 @@ cmd_prune() {
 # $2 = 1 adds the state folders. $3 is the snapshot's .meta, for PC emulators (pc_roots).
 # -> 1 with WHY for an unsafe snapshot, 2 when there is nothing to restore to.
 restore_roots() {
-  WHY=
+  WHY=; PC_LOOSE=0
   pc_skip_reset
   resolve_emu "$1" || return 2
   [ "$SAVES_SPEC" = @wine_saves ] && { pc_roots "$3"; return; }
@@ -113,22 +116,13 @@ restore_roots() {
   [ -s "$W/roots" ] || return 2
 }
 
-# PC emulators (@wine_saves, GameHub Lite and GameNative): the save folders of the files
-# in snapshot .meta $1, each found from its path by the allow-list of the wine resolver
-# (sbr_wine_unit_of), so a game goes back into its own container even when that has no
-# save for it yet, and nowhere else. The manifest is only a hint: the unpacked tree must
-# match it (check_manifest), and every member must sit in one of these folders. A
-# container is never made: one that is gone fails the restore before anything changes.
-# -> $W/roots, $W/pcunits ("<save folder>\t<key>", device paths). 1 = unsafe (a file in
-# no save folder), 2 = a container is gone or the snapshot has no files (WHY says which).
-#
-# A snapshot made before #72 can hold files in folders that are no longer backed up
-# (sbr_wine_retired_of: Rockstar Games/Launcher, EasyAntiCheat, ...). Those are skipped,
-# not refused, so older snapshots (pre-restore ones too) still restore: $W/pcskipf gets
-# their files, $W/pcskipd the folders holding only such files, $W/pcskipk the folders'
-# keys (stage_snapshot and check_manifest leave them out). Any other file in no save
-# folder still refuses the snapshot.
-pc_roots() {
+# The save folders of the files in PC snapshot .meta $1 (@wine_saves: GameHub Lite and
+# GameNative), each found from its path by the allow-list of the wine resolver
+# (sbr_wine_unit_of). -> $W/pcu, lines "u\t<drive_c>\t<save folder>\t<key>" (device
+# paths, one per save folder) and, for a snapshot made before #72, "r\t<folder>\t<key>"
+# (relative) for folders no longer backed up (sbr_wine_retired_of, see pc_skips).
+# 1 = unsafe (a file in no save folder, WHY names it), 2 = no files or no resolver.
+pc_units() {
   meta_manifest "$1" | awk '{ p = $0; for (i = 0; i < 6; i++) p = substr(p, index(p, "\t") + 1)
       if (p != "") { sub(/\/[^\/]*$/, "", p); print p } }' | LC_ALL=C sort -u > "$W/pcdirs"
   [ -s "$W/pcdirs" ] || { WHY="the snapshot has no files, nothing changed"; return 2; }
@@ -145,7 +139,26 @@ pc_roots() {
     done < "$W/pcdirs" ) > "$W/pcu" 2>/dev/null || { WHY="savescript_resolve.sh is missing, nothing changed"; return 2; }
   x=$(awk -F '\t' '$1 == "x" { print $2; exit }' "$W/pcu")
   [ -z "$x" ] || { WHY="files in no save folder: $x"; return 1; }
-  awk -F '\t' '$1 == "u" && !s[$3]++ { print $3 "\t" $4 }' "$W/pcu" > "$W/pcunits"
+  awk -F '\t' '$1 != "u" || !s[$3]++' "$W/pcu" > "$W/pcu.1" && mv -f "$W/pcu.1" "$W/pcu"
+}
+
+# PC emulators: the save folders of the files in snapshot .meta $1 (pc_units), so a game
+# goes back into its own container even when that has no save for it yet, and nowhere
+# else. The manifest is only a hint: the unpacked tree must match it (check_manifest),
+# and every member must sit in one of these folders. A container is never made: one
+# that is gone fails the restore before anything changes. -> $W/roots, $W/pcunits
+# ("<save folder>\t<key>"). 1 = unsafe, 2 = a container is gone or no files (WHY says which).
+#
+# A snapshot made before #72 can hold files in folders that are no longer backed up
+# (sbr_wine_retired_of: Rockstar Games/Launcher, EasyAntiCheat, ...). Those are skipped,
+# not refused, so older snapshots (pre-restore ones too) still restore: $W/pcskipf gets
+# their files, $W/pcskipd the folders holding only such files, $W/pcskipk the folders'
+# keys (stage_snapshot and check_manifest leave them out). Any other file in no save
+# folder still refuses the snapshot.
+pc_roots() {
+  PC_LOOSE=1
+  pc_units "$1" || return
+  awk -F '\t' '$1 == "u" { print $3 "\t" $4 }' "$W/pcu" > "$W/pcunits"
   awk -F '\t' '$1 == "r" && !s[$3]++ { print $3 }' "$W/pcu" > "$W/pcskipk"
   : > "$W/roots.all"
   while IFS="$TAB" read -r t dc u k; do
@@ -180,9 +193,9 @@ pc_skips() {
 }
 
 # Drops what pc_skips found from the unpacked tree $1, then the folders left empty that
-# are neither in a save folder nor above one.
+# are neither in a save folder nor above one (also for every PC snapshot, PC_LOOSE=1).
 pc_unstage_skips() {
-  [ -s "$W/pcskipf" ] || [ -s "$W/pcskipd" ] || return 0
+  [ -s "$W/pcskipf" ] || [ -s "$W/pcskipd" ] || [ "$PC_LOOSE" = 1 ] || return 0
   while IFS= read -r f; do rm -f "$1/$f"; done < "$W/pcskipf"
   while IFS= read -r d; do rm -rf "$1/$d"; done < "$W/pcskipd"
   ( cd "$1" && find . -depth -type d ) 2>/dev/null | sed 's|^\./||; /^\.$/d' |
@@ -195,10 +208,15 @@ pc_unstage_skips() {
 # Member names in $1 (one per line): each must be relative, without '.' or '..'
 # parts, and under a root. -> 0 all fine, else WHY names the first bad one.
 # A PC snapshot's members that pc_skips leaves out pass too: its files, anything in its
-# folders, and the folders above them (stage_snapshot drops them after unpacking).
+# folders, and the folders above them (stage_snapshot drops them after unpacking). So
+# does any folder member of a PC snapshot (PC_LOOSE=1): a backup also takes save folders
+# that hold only empty folders (Documents/Rockstar Games/GTA IV/User Music), which no
+# file in the manifest names as a save folder. pc_unstage_skips drops the empty ones that
+# are outside the save folders; a folder there that still holds a file is refused by
+# check_tree.
 check_names() {
   [ -f "$W/pcskipf" ] && [ -f "$W/pcskipd" ] || pc_skip_reset
-  WHY=$(awk 'FILENAME == ARGV[1] { r[++n] = $0; up($0); next }
+  WHY=$(awk -v loose="$PC_LOOSE" 'FILENAME == ARGV[1] { r[++n] = $0; up($0); next }
     FILENAME == ARGV[2] { sf[$0] = 1; up($0); next }
     FILENAME == ARGV[3] { sd[++m] = $0; up($0 "/x"); next }
     function up(p) { while (sub(/\/[^\/]*$/, "", p)) above[p] = 1 }
@@ -207,7 +225,7 @@ check_names() {
       if (p == "") next
       bad = (p ~ /^\//) || (p ~ /(^|\/)\.\.?(\/|$)/)
       if (!bad) {
-        ok = (p in sf) || (p in above && $0 ~ /\/$/)
+        ok = (p in sf) || (p in above && $0 ~ /\/$/) || (loose && $0 ~ /\/$/)
         for (i = 1; i <= n && !ok; i++) if (p == r[i] || index(p, r[i] "/") == 1) ok = 1
         for (i = 1; i <= m && !ok; i++) if (p == sd[i] || index(p, sd[i] "/") == 1) ok = 1
         bad = !ok
@@ -582,14 +600,14 @@ restore_emu() {
   restore_roots "$remu" "$sstates" "$meta"
   case $? in
     0) ;;
-    1) log "error $remu unsafe snapshot"; say "restore failed: unsafe snapshot, nothing changed ($WHY)"; return 1 ;;
+    1) log "error $remu unsafe snapshot ($WHY)"; say "restore failed: unsafe snapshot, nothing changed ($WHY)"; return 1 ;;
     *) rfail "${WHY:-no save folders configured}"; return 1 ;;
   esac
 
   stage_snapshot "$rd" "$sid" "$fmt"
   case $? in
     0) ;;
-    1) log "error $remu unsafe snapshot"; say "restore failed: unsafe snapshot, nothing changed ($WHY)"; return 1 ;;
+    1) log "error $remu unsafe snapshot ($WHY)"; say "restore failed: unsafe snapshot, nothing changed ($WHY)"; return 1 ;;
     *) rfail "$WHY, nothing changed"; return 1 ;;
   esac
   if ! check_manifest "$meta"; then

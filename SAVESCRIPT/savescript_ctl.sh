@@ -9,6 +9,9 @@
 #   report             write savescript_report.txt: config, tools, paths, last log lines
 #   games [emu|all]    write savescript_games.txt: each emulator's games (savescript_games.sh)
 #   restore <emu> <id> put a snapshot back (savescript_restore.sh)
+#   move <src emu> <id> <key> <dst emu> <container> [plan] [profile=<a>:<b>]
+#                      copy one PC game's save from a snapshot into another app or
+#                      container; plan only writes savescript_move.txt (savescript_move.sh)
 #   prune [emu|all]    apply KEEP, KEEP_DAILY and the pre-restore rule (savescript_restore.sh)
 #   start              start the background watcher (savescript_watch.sh), replacing a running one
 #   stop               stop it
@@ -539,9 +542,9 @@ snap_emu_body() {
   build_excludes "$emu"
   cat "$W/rexcl" >> "$W/excl"
   # GAMES_<emu> picks the games (games_pick in savescript_games.sh, sourced once); a
-  # pre-restore snapshot takes everything.
+  # pre-restore or pre-move snapshot takes everything.
   GAMES_META='*'
-  if [ "$reason" != prerestore ]; then
+  if [ "$reason" != prerestore ] && [ "$reason" != premove ]; then
     [ "$GAMES_LOADED" = 1 ] || { need_lib savescript_games.sh now && GAMES_LOADED=1; } || return 1
     games_pick "$emu" || { [ "$RESULT" = skip ] && return 0; return 1; }
   fi
@@ -776,7 +779,7 @@ need_restore_lib() {
 cleanup() {
   [ -n "$W" ] && rm -rf "$W"
   [ -n "$MARKER" ] && rm -f "$MARKER"
-  rm -rf "$R$RUN/stage.$$"
+  rm -rf "$R$RUN/stage.$$" "$R$RUN/move.$$"
   unlock_snap
   [ "${SB_FAKE_PROC:-0}" = 1 ] && rm -rf "$R$PROC/$$"
   return 0
@@ -818,17 +821,20 @@ main() {
   # Tests only: a /proc/<pid> entry under SB_ROOT, so lock owners look alive.
   [ "${SB_FAKE_PROC:-0}" = 1 ] && mkdir -p "$R$PROC/$$"
   load_conf
-  case $1 in list|report|games|restore|prune|now|start|stop|autostart|uninstall) note_dead_watcher ;; esac
+  case $1 in list|report|games|restore|move|prune|now|start|stop|autostart|uninstall) note_dead_watcher ;; esac
   case $1 in
     list) cmd_list "$2" ;;
     report) detect_tools; cmd_report ;;
     games) detect_tools; need_lib savescript_games.sh games && cmd_games "$2" ;;
     restore) detect_tools; need_restore_lib restore && cmd_restore "$2" "$3" ;;
+    move)
+      detect_tools; need_restore_lib move && need_lib savescript_games.sh move && GAMES_LOADED=1 &&
+        need_lib savescript_move.sh move && shift && cmd_move "$@" ;;
     prune) need_restore_lib prune && cmd_prune "$2" ;;
     now) detect_tools; cmd_now "$2" "$3" ;;
     start|stop|uninstall) detect_tools; need_service_lib "$1" && "cmd_$1" ;;
     autostart) detect_tools; need_service_lib autostart && cmd_autostart "$2" ;;
-    *) echo "usage: savescript_ctl.sh now [emu|all] [reason] | list [emu] | report | games [emu|all] | restore <emu> <id> | prune [emu|all] | start | stop | autostart on|off | uninstall"; return 2 ;;
+    *) echo "usage: savescript_ctl.sh now [emu|all] [reason] | list [emu] | report | games [emu|all] | restore <emu> <id> | move <src emu> <id> <key> <dst emu> <container> [plan] [profile=<a>:<b>] | prune [emu|all] | start | stop | autostart on|off | uninstall"; return 2 ;;
   esac
   rc=$?
   trim_log

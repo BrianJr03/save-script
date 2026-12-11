@@ -68,6 +68,7 @@ lines of the log.
 | `report` | Write `savescript_report.txt` |
 | `games [emu\|all]` | Write `savescript_games.txt`, the games each emulator has saves for. See [Games list](#games-list). |
 | `restore <emu> <id>` | Put a snapshot back. See [Restore](#restore). |
+| `move <src-emu> <id> <key> <dst-emu> <container> [plan] [profile=<a>:<b>]` | Copy one PC game's save from a snapshot into another app or container. See [Copy a PC save to another app](#copy-a-pc-save-to-another-app). |
 | `prune [emu\|all]` | Delete old snapshots by the retention rules below. `now` also prunes an emulator after each new snapshot. |
 | `start` | Start the watcher. See [Watcher](#watcher). |
 | `stop` | Stop the watcher |
@@ -189,12 +190,12 @@ were added after the snapshot, and games the snapshot doesn't have, are left alo
    copied there, with links copied as links (never followed). Every file must sit under
    one of the emulator's save folders (and state folders, if the snapshot has states).
    Absolute paths, `..`, links and special files are refused. If anything fails, the log
-   says `error <emu> unsafe snapshot` and nothing changes. Then the unpacked files are
-   checked against the file list in the `.meta`: the same files, each with the same hash.
-   A file missing, added or different logs `error <emu> snapshot damaged`, and nothing
-   changes. A snapshot made without `md5sum` or `sha1sum` has no hashes; its files are
-   checked by size, and the log says `warn <emu> snapshot <id> has no hashes to check,
-   checked sizes`.
+   says `error <emu> unsafe snapshot (<why, with the first file or folder at fault>)` and
+   nothing changes. Then the unpacked files are checked against the file list in the
+   `.meta`: the same files, each with the same hash. A file missing, added or different
+   logs `error <emu> snapshot damaged`, and nothing changes. A snapshot made without
+   `md5sum` or `sha1sum` has no hashes; its files are checked by size, and the log says
+   `warn <emu> snapshot <id> has no hashes to check, checked sizes`.
 2. The emulator is force-stopped. If it is still running after 10 seconds, nothing changes.
 3. A pre-restore snapshot (id ending in `-prerestore`) is taken of the current files, even
    if nothing changed since the last one. It covers every game, chosen or not
@@ -218,7 +219,9 @@ PC games (GameHub Lite, GameNative) differ in these ways:
 - Each file must be in one of the save folders a backup takes (see [PC games](#pc-games)),
   worked out from its path, so a game's save goes back into its own container even when
   that container has no save for it yet; the folders on the way are made. A file anywhere
-  else in a prefix is `error <emu> unsafe snapshot`.
+  else in a prefix is `error <emu> unsafe snapshot`. Empty folders are skipped, so a
+  pre-restore or pre-move snapshot of a save folder that holds only empty folders
+  restores.
 - A container is never made. If one in the snapshot is gone, the restore fails before
   anything changes: `restore failed: the container of <key> is gone (<container>), nothing
   changed`.
@@ -238,6 +241,39 @@ The log line is `restore <emu> snap=<id> pre=<pre-restore id> warn=<none|version
 differs from the one that made them, so the states may not load. The saves still restore.
 While a restore runs, the file `restoring.<emu>` in `/data/local/tmp/savescript` tells the
 watcher to leave that emulator alone. To undo a restore, restore the pre-restore snapshot.
+
+## Copy a PC save to another app
+
+`sh savescript_ctl.sh move <src-emu> <snapshot-id> <key> <dst-emu> <container>` copies one
+PC game's save (its key from `savescript_games.txt`) out of a snapshot into another app or
+another container of the same app, for example GTA IV from GameHub Lite to GameNative. The
+source is the snapshot, never the live files, and it stays as it is.
+
+- The save goes to the same folder in the target container, under that container's own
+  Wine user (`steamuser` in GameHub Lite, `xuser` in GameNative). `users/Public/...` stays
+  as it is. If the container has more than one Wine user, nothing changes.
+- Steam's `userdata` folders can't be copied (each app has its own Steam id).
+- The container must exist; SaveScript never makes one. Folders below it are made.
+- Files are merged: the save's files are written (a file with the same name is
+  overwritten) and the target's other files are kept. Nothing is deleted.
+- As in a restore: the snapshot is checked first, the target app is force-stopped and
+  every process of its user must end, a pre-move snapshot of the target app (id ending in
+  `-premove`) is taken, the files get the owner and label of the folder they go into, and
+  links are refused.
+- A game Steam Cloud keeps may get Steam's copy back (`warn=steam_cloud`). If the save has
+  profile folders (Goldberg `0F74F4C4`, Social Club `638303EC`) and the target already has
+  different ones, it is still copied as it is and the log says `warn=profile_mismatch`.
+  `profile=<a>:<b>` writes the save's folder `<a>` into the target's existing folder `<b>`
+  instead.
+
+Add `plan` to see what a copy would do without changing anything, and `-` as the container
+(with `plan`) to list the target app's containers. Both write `savescript_move.txt`; its
+format is at the top of `savescript_move.sh`. `move request [plan]` reads the arguments from
+`savescript_move_request.txt` next to the script instead (tab separated lines
+`SRC <src-emu> <snapshot-id> <key>`, `DST <dst-emu> <container>` and an optional
+`PROFILE <a> <b>`), for keys with spaces. The log line is
+`move <src-emu> <key> -> <dst-emu> <container> files=<n> pre=<id> warn=<none|steam_cloud|profile_mismatch|steam_cloud,profile_mismatch>`.
+To undo a copy, restore the pre-move snapshot.
 
 ## Watcher
 
@@ -306,7 +342,7 @@ After each new snapshot, and with `prune`, SaveScript keeps per emulator:
 
 - the newest `KEEP` snapshots,
 - the newest snapshot of each day for the last `KEEP_DAILY` days,
-- every pre-restore snapshot for 30 days,
+- every pre-restore and pre-move snapshot for 30 days,
 - and always the newest snapshot of all.
 
 Everything else is deleted, archive and `.meta` together. Files and folders in the backup
