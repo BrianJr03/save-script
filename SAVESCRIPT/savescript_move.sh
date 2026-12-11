@@ -1,5 +1,5 @@
 # savescript_move.sh - copy one PC game's save from a snapshot into another app or another
-# container (GameHub Lite <-> GameNative, or container to container in one app).
+# container (GameHub Lite, GameNative and DroidDeck, or container to container in one app).
 # savescript_ctl.sh sources it after savescript_restore.sh and savescript_games.sh and
 # uses their helpers (pc_units, stage_snapshot, check_manifest, check_tree, plan_restore,
 # apply_restore, fix_owners, stop_package, uid_procs, app_uid, games_steam_cloud).
@@ -20,8 +20,9 @@
 # <src emu>, never the live files. It goes to <dst container>'s drive_c, under that
 # prefix's own Wine user: the key's path after the container (which leaves out
 # users/<Wine user>/) is put under users/<the target's Wine user>/, and users/Public/...
-# stays as it is. Steam userdata/<steam id>/<appid> units are refused (Steam ids differ
-# per app). The container must exist; folders below it are made. Files are merged: the
+# stays as it is. Steam userdata/<steam id>/<appid> units (and DroidDeck's
+# steam:userdata/... units) are refused (Steam ids differ per app). The container must
+# exist; folders below it are made. Files are merged: the
 # source's files are written (same names are overwritten), the target's other files are
 # kept, nothing is deleted. Like a restore: the target app is force-stopped and every
 # process of its uid must end, a pre-move snapshot of <dst emu> (id ending in -premove)
@@ -102,17 +103,21 @@ mv_profiles() {
 }
 
 # drive_c (device path) of container $2 of package $1. A container is containers/<n> or
-# virtual_containers/<id> (GameHub Lite's layout) or a home folder name (GameNative's).
+# virtual_containers/<id> (GameHub Lite's layout), compatdata/<id> (DroidDeck's) or a
+# home folder name (GameNative's).
 mv_drive() {
   case $2 in
     containers/*|virtual_containers/*) echo "/data/data/$1/files/usr/home/$2/drive_c" ;;
+    compatdata/*) echo "/data/data/$1/files/linuxfs/root/.local/share/Steam/steamapps/$2/pfx/drive_c" ;;
     *) echo "/data/data/$1/files/imagefs_shared/home/$2/.wine/drive_c" ;;
   esac
 }
 
 mv_container_ok() {
   case $1 in
+    compatdata/*) n=${1#*/}; case $n in 0|*[!0-9]*) return 1 ;; esac ;;
     containers/*|virtual_containers/*) n=${1#*/} ;;
+    steam) return 1 ;;
     *) n=$1 ;;
   esac
   case $n in ''|.|..|-*|*[!A-Za-z0-9._-]*) return 1 ;; esac
@@ -144,6 +149,7 @@ mv_containers() {
     case $dc in /*) ;; *) continue ;; esac
     case $dc in
       */files/imagefs_shared/home/*) c=${dc%/.wine/drive_c}; c=${c##*/} ;;
+      */steamapps/compatdata/*/pfx/drive_c) c=${dc%/pfx/drive_c}; c=compatdata/${c##*/} ;;
       *) c=${dc%/drive_c}; c=${c#/data/data/"$1"/files/usr/home/} ;;
     esac
     has=0; u=-
@@ -167,7 +173,7 @@ mv_prepare() {
   case $3 in *:?*) ;; *) mv_out "$(printf 'DST\t%s\t%s\t-' "$4" "$5")"; mv_refuse bad_args "'$3' is not a PC game key"; return ;; esac
   case $3 in *"$TAB"*|*"$MV_NL"*|*'|'*) mv_out "$(printf 'DST\t%s\t%s\t-' "$4" "$5")"; mv_refuse bad_args "the game key has a tab, newline or |"; return ;; esac
   emu_spec "$4" && [ "$SAVES_SPEC" = @wine_saves ] ||
-    { mv_out "$(printf 'DST\t%s\t%s\t-' "$4" "$5")"; mv_refuse not_pc "$4 is not a PC app (GameHub Lite, GameNative)"; return; }
+    { mv_out "$(printf 'DST\t%s\t%s\t-' "$4" "$5")"; mv_refuse not_pc "$4 is not a PC app (GameHub Lite, GameNative, DroidDeck)"; return; }
   MV_DPKG=$PKG
   krel=${3#*:}
   if [ "$5" != - ] && ! mv_container_ok "$5"; then
@@ -179,7 +185,7 @@ mv_prepare() {
     MV_TU=$(mv_target "$krel" "$ddc" "$MV_USER")
   fi
   mv_out "$(printf 'DST\t%s\t%s\t%s' "$4" "$5" "$MV_TU")"
-  case $krel in "Program Files"*)
+  case $3 in steam:*|*:"Program Files"*)
     mv_refuse steam_userdata "Steam userdata can't be copied: each app has its own Steam id"; return ;; esac
   mv_containers "$MV_DPKG" "$krel"
   if [ "$5" = - ]; then
@@ -188,7 +194,7 @@ mv_prepare() {
   fi
 
   # The source: the unit with this key in the snapshot.
-  emu_spec "$1" && [ "$SAVES_SPEC" = @wine_saves ] || { mv_refuse not_pc "$1 is not a PC app (GameHub Lite, GameNative)"; return; }
+  emu_spec "$1" && [ "$SAVES_SPEC" = @wine_saves ] || { mv_refuse not_pc "$1 is not a PC app (GameHub Lite, GameNative, DroidDeck)"; return; }
   rd=$R$DEST/$1; meta=$rd/$2.meta
   fmt=$(meta_field "$meta" format)
   [ -f "$meta" ] && case $fmt in tgz) [ -f "$rd/$2.tar.gz" ] ;; dir) [ -d "$rd/$2" ] ;; *) false ;; esac ||

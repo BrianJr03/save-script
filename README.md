@@ -110,9 +110,10 @@ is installed Wii content. `docs/emulators.md` lists each emulator's keys.
 
 ## PC games
 
-GameHub Lite (`gamehub_lite`) and GameNative (`gamenative`) run Windows games through Wine.
-Each keeps a fake Windows drive (a prefix) per container or per game in its private folder.
-SaveScript reads only the save folders in them, one game each:
+GameHub Lite (`gamehub_lite`) and GameNative (`gamenative`) run Windows games through Wine,
+and DroidDeck (`droiddeck`, new in 0.1.6) runs them through Proton in a Linux system with
+real Steam. Each keeps a fake Windows drive (a prefix) per container or per game in its
+private folder. SaveScript reads only the save folders in them, one game each:
 
 - `AppData/Roaming/<folder>`, `AppData/Local/<folder>`, `AppData/LocalLow/<folder>`
 - `Documents/<folder>`, `Documents/My Games/<folder>`, `Saved Games/<folder>`,
@@ -124,7 +125,7 @@ SaveScript reads only the save folders in them, one game each:
 
 Windows, the games themselves, `Temp`, `Microsoft`, Steam's own folders, caches and crash
 dumps are never read, nor folders that hold no saves: `EasyAntiCheat`, `UnrealEngine`,
-`wine_gecko`, `wine_mono`, `GameAnalytics`, `nwjs` and `User Data`. No link inside a prefix is
+`wine_gecko`, `wine_mono`, `GameAnalytics`, `nwjs`, `User Data`, `dxvk` and `fex-emu`. No link inside a prefix is
 followed. A game chosen as the whole `Rockstar Games` folder (before this was split) still
 backs up each game folder in it. A snapshot made before then still restores: files it has in
 those folders are left out, and the log says `skip <emu> <n> files no longer backed up
@@ -133,12 +134,20 @@ those folders are left out, and the log says `skip <emu> <n> files no longer bac
 GameHub Lite or `xuser-STEAM_2379780:AppData/Roaming/Balatro` in GameNative, so the same
 game in two containers is two entries.
 
+In DroidDeck only the internal Steam library is read (its `compatdata/<id>` prefixes; `0`,
+Proton's default, is skipped), not games on an SD card or from its Epic or GOG stores. A
+Steam game's `<id>` is its app id; a game added to Steam by hand has a big number. Keys
+look like `compatdata/4689340:AppData/Roaming/Godot`. Steam's own
+`userdata/<id>/<appid>` folders are listed as `steam:userdata/<id>/<appid>`, only when they
+hold a file. Most of DroidDeck's Steam games are in Steam Cloud already.
+
 A PC game's name is its folder's name unless SaveScript finds a better one, from the app's
 own files only (no network):
 
 - Folders named by a Steam app id (`GSE Saves/<appid>`, `Goldberg.../<appid>`, Steam
   `userdata/<id>/<appid>`, and a folder named after the app id of its GameNative
-  `xuser-STEAM_<appid>` container) get the game's Steam name: from an
+  `xuser-STEAM_<appid>` container, and every folder of a DroidDeck Steam game) get the
+  game's Steam name: from an
   `appmanifest_<appid>.acf` in the app's Steam library, from the prefix's
   `steam_settings/configs.app.ini`, from the folder GameNative's game drive points at
   (`Steam/steamapps/common/<name>`; the link is only read, never followed), or else from
@@ -157,8 +166,9 @@ Two settings apply to PC games only:
   megabytes is still listed but not backed up, and the log says
   `skip <emu> <key> over PC_MAX_MB=<n> (<size> MB)`. `0` means no limit.
 - `PC_STEAM_CLOUD` (`backup`, the default, or `skip`): with `skip`, games Steam Cloud already
-  keeps are not backed up (Steam's `userdata/<id>/<appid>` folders, and every folder of a
-  GameNative Steam game whose prefix has userdata for it). The log says
+  keeps are not backed up (Steam's `userdata/<id>/<appid>` folders, every folder of a
+  GameNative Steam game whose prefix has userdata for it, and every folder of a DroidDeck
+  Steam game whose `userdata/<id>/<appid>` has a `remote` folder). The log says
   `skip <emu> <key> in Steam Cloud`.
 
 A restore puts each game's save back into the same app and container it came from, and
@@ -268,7 +278,8 @@ another container of the same app, for example GTA IV from GameHub Lite to GameN
 source is the snapshot, never the live files, and it stays as it is.
 
 - The save goes to the same folder in the target container, under that container's own
-  Wine user (`steamuser` in GameHub Lite, `xuser` in GameNative). `users/Public/...` stays
+  Wine user (`steamuser` in GameHub Lite and DroidDeck, `xuser` in GameNative). A DroidDeck
+  container is `compatdata/<id>`. `users/Public/...` stays
   as it is. If the container has more than one Wine user, nothing changes.
 - Steam's `userdata` folders can't be copied (each app has its own Steam id).
 - The container must exist; SaveScript never makes one. Folders below it are made.

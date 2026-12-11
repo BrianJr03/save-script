@@ -288,13 +288,15 @@ sb_res_nxnative_saves() {
   return 0
 }
 
-# ---- PC games (GameHub Lite, GameNative): Wine prefixes ----------------------
+# ---- PC games (GameHub Lite, GameNative, DroidDeck): Wine prefixes ----------
 # Each app keeps one Wine prefix (a fake Windows C: drive) per container or per game,
 # all in its own private folder (seen on the user's Thor):
 #   GameHub Lite  files/usr/home/containers/<n>/drive_c
 #                 files/usr/home/virtual_containers/<id>/drive_c (Wine user steamuser)
 #   GameNative    files/imagefs_shared/home/<xuser-STEAM_<appid>|xuser-CUSTOM_GAME_<n>>/.wine/drive_c
 #                 (Wine user xuser; files/imagefs/home is a link to imagefs_shared/home)
+#   DroidDeck     files/linuxfs/root/.local/share/Steam/steamapps/compatdata/<id>/pfx/drive_c
+#                 (Wine user steamuser; a Linux rootfs with real Steam, see SBR_DD_STEAM)
 # GameHub's components/ and GameNative's proton/*/base_prefix and components/ are
 # templates with no saves and are never read. A prefix links to the whole device
 # (dosdevices/z: is /), so no link is ever followed: every folder printed has no link
@@ -309,9 +311,12 @@ sb_res_nxnative_saves() {
 #   Goldberg* (<Y> is the appid or game, not "settings") and Rockstar Games (<Y> is
 #   "GTA IV", "GTA V", ...; not its Launcher or Social Club)
 #   Program Files (x86)/Steam/userdata/<steam id>/<appid> (and Program Files/...)
+#   DroidDeck's own Steam: <Steam root>/userdata/<steam id>/<appid>, when it has a file
+#   (real Steam makes an empty one for every game played)
 # Left out: AppData's Microsoft, Temp, CEF, EasyAntiCheat (anti-cheat service),
 # UnrealEngine (engine cache), wine_gecko and wine_mono (Wine's own downloads),
-# GameAnalytics (telemetry), nwjs and User Data (browser runtime data) and
+# GameAnalytics (telemetry), nwjs and User Data (browser runtime data), dxvk (shader
+# cache) and fex-emu (the x86 emulator's cache, both seen in DroidDeck) and
 # AppData/Local/Steam; Documents/Downloads, Music, Pictures, Templates, Videos; files
 # directly in those folders (dd_vcredist*.txt); any <X> or <Y> with "cache" or "crash"
 # in its name; and Steam's appids 7 (client config), 760 (screenshots) and 241100
@@ -322,10 +327,14 @@ sb_res_nxnative_saves() {
 # return is printed as a "!" line instead, which the control script logs as an error.
 
 # Lowercase names between "|" (a name can have spaces).
-SBR_WINE_DENY='|microsoft|temp|cef|easyanticheat|unrealengine|wine_gecko|wine_mono|gameanalytics|nwjs|user data|'
+SBR_WINE_DENY='|microsoft|temp|cef|easyanticheat|unrealengine|wine_gecko|wine_mono|gameanalytics|nwjs|user data|dxvk|fex-emu|'
 SBR_WINE_DOCS_DENY='|downloads|music|pictures|templates|videos|'
 # The AppData list before #72, for sbr_wine_retired_of.
 SBR_WINE_DENY_OLD='|microsoft|temp|cef|'
+# DroidDeck's Steam root, below /data/data/<package>/. Its compatdata/<id> prefixes are
+# Steam games (<id> the appid) or non-Steam shortcuts (<id> 2^31 or more); compatdata/0
+# is Proton's default prefix, never a game's.
+SBR_DD_STEAM=files/linuxfs/root/.local/share/Steam
 SBR_TAB=$(printf '\t')
 SBR_CR=$(printf '\r')
 SBR_NL='
@@ -358,9 +367,13 @@ sbr_wine_prefixes() {
   _sbr_wb=/data/data/$1
   for _sbr_wd in "${SB_ROOT:-}$_sbr_wb/files/usr/home/containers"/* \
       "${SB_ROOT:-}$_sbr_wb/files/usr/home/virtual_containers"/* \
-      "${SB_ROOT:-}$_sbr_wb/files/imagefs_shared/home"/*; do
+      "${SB_ROOT:-}$_sbr_wb/files/imagefs_shared/home"/* \
+      "${SB_ROOT:-}$_sbr_wb/$SBR_DD_STEAM/steamapps/compatdata"/*; do
     case $_sbr_wd in
       */files/imagefs_shared/home/*) _sbr_wc=$_sbr_wd/.wine/drive_c ;;
+      */steamapps/compatdata/*)
+        case ${_sbr_wd##*/} in 0|*[!0-9]*) continue ;; esac
+        _sbr_wc=$_sbr_wd/pfx/drive_c ;;
       *) _sbr_wc=$_sbr_wd/drive_c ;;
     esac
     [ -d "$_sbr_wc" ] || continue
@@ -475,7 +488,24 @@ sb_res_wine_saves() {
       *) sbr_wine_drive "$_sbr_wp" ;;
     esac
   done
+  sbr_wine_steam_userdata "$1"
   return 0
+}
+
+# DroidDeck's userdata/<steam id>/<appid> folders (device paths) that hold a file, in
+# package $1's Steam root (SBR_DD_STEAM), with the same appids left out as in a prefix.
+sbr_wine_steam_userdata() {
+  _sbr_sb=/data/data/$1
+  _sbr_su=$_sbr_sb/$SBR_DD_STEAM/userdata
+  sbr_real_dir "${SB_ROOT:-}$_sbr_su" && sbr_no_link "$_sbr_sb" "$_sbr_su" || return 0
+  for _sbr_sh in "${SB_ROOT:-}$_sbr_su"/*/*; do
+    sbr_real_dir "$_sbr_sh" && sbr_real_dir "${_sbr_sh%/*}" || continue
+    _sbr_si=${_sbr_sh%/*}
+    case ${_sbr_si##*/} in ''|*[!0-9]*) continue ;; esac
+    case ${_sbr_sh##*/} in ''|*[!0-9]*|7|760|241100) continue ;; esac
+    [ -n "$(find "$_sbr_sh" -type f 2>/dev/null | head -n 1)" ] || continue
+    sbr_wine_unit "${_sbr_sh#"${SB_ROOT:-}"}" "$_sbr_su"
+  done
 }
 
 # ---- Game scanners (the games command) -------------------------------------
@@ -759,12 +789,14 @@ sb_games_nxnative() {
   sbr_games_shared saves "${SB_ROOT:-}$3"
 }
 
-# ---- PC games (GameHub Lite, GameNative) ----
+# ---- PC games (GameHub Lite, GameNative, DroidDeck) ----
 # Each folder sb_res_wine_saves prints is one unit of kind pc, keyed
 #   <container>:<path in drive_c>
-# The container is containers/<n> or virtual_containers/<id> (GameHub Lite) or the
-# home folder's name, xuser-STEAM_<appid> or xuser-CUSTOM_GAME_<n> (GameNative); it
-# never has a ":". The path in drive_c leaves out users/<Wine user>/, so the same
+# The container is containers/<n> or virtual_containers/<id> (GameHub Lite), the
+# home folder's name, xuser-STEAM_<appid> or xuser-CUSTOM_GAME_<n> (GameNative), or
+# compatdata/<id> (DroidDeck); it never has a ":". DroidDeck's own Steam userdata is
+# steam:userdata/<steam id>/<appid> (container "steam", outside any prefix). The path
+# in drive_c leaves out users/<Wine user>/, so the same
 # game's key ends the same in both apps (steamuser, xuser): AppData/Roaming/Balatro,
 # Documents/My Games/NieR_Automata. users/Public stays (users/Public/Documents/<X>), and
 # so does Program Files (x86)/Steam/userdata/<steam id>/<appid>. Example:
@@ -780,6 +812,14 @@ sb_games_wine() {
 sbr_wine_key() {
   _sbr_kf=/data/data/$1/files
   case $2 in
+    /data/data/"$1/$SBR_DD_STEAM"/userdata/?*/?*)
+      _sbr_kr=${2#/data/data/"$1/$SBR_DD_STEAM"/}
+      case $_sbr_kr in userdata/*/*/*) return 1 ;; esac
+      printf 'steam:%s\n' "$_sbr_kr"; return 0 ;;
+  esac
+  case $2 in
+    /data/data/"$1/$SBR_DD_STEAM"/steamapps/compatdata/*/pfx/drive_c/?*)
+      _sbr_kr=${2#/data/data/"$1/$SBR_DD_STEAM"/steamapps/}; _sbr_kc=compatdata/ ;;
     "$_sbr_kf"/usr/home/containers/*/drive_c/?*) _sbr_kr=${2#"$_sbr_kf"/usr/home/}; _sbr_kc=containers/ ;;
     "$_sbr_kf"/usr/home/virtual_containers/*/drive_c/?*) _sbr_kr=${2#"$_sbr_kf"/usr/home/}; _sbr_kc=virtual_containers/ ;;
     "$_sbr_kf"/imagefs_shared/home/*/.wine/drive_c/?*) _sbr_kr=${2#"$_sbr_kf"/imagefs_shared/home/}; _sbr_kc= ;;
@@ -787,7 +827,7 @@ sbr_wine_key() {
   esac
   _sbr_kr=${_sbr_kr#"$_sbr_kc"}
   _sbr_kc=$_sbr_kc${_sbr_kr%%/*}; _sbr_kr=${_sbr_kr#*/}
-  case $_sbr_kr in .wine/drive_c/*) _sbr_kr=${_sbr_kr#.wine/} ;; esac
+  case $_sbr_kr in .wine/drive_c/*) _sbr_kr=${_sbr_kr#.wine/} ;; pfx/drive_c/*) _sbr_kr=${_sbr_kr#pfx/} ;; esac
   case $_sbr_kr in drive_c/?*) _sbr_kr=${_sbr_kr#drive_c/} ;; *) return 1 ;; esac
   case $_sbr_kr in
     users/Public/*) ;;
@@ -806,6 +846,10 @@ sbr_wine_key() {
 sbr_wine_unit_of() {
   _sbr_of=/data/data/$1/files
   case $2 in
+    /data/data/"$1/$SBR_DD_STEAM"/userdata/?*/?*/?*)
+      sbr_wine_userdata_of "/data/data/$1/$SBR_DD_STEAM" "$2"; return ;;
+    /data/data/"$1/$SBR_DD_STEAM"/steamapps/compatdata/?*/pfx/drive_c/?*)
+      _sbr_ob=/data/data/$1/$SBR_DD_STEAM/steamapps/compatdata; _sbr_ow=pfx/drive_c ;;
     "$_sbr_of"/usr/home/containers/?*/drive_c/?*) _sbr_ob=$_sbr_of/usr/home/containers; _sbr_ow=drive_c ;;
     "$_sbr_of"/usr/home/virtual_containers/?*/drive_c/?*) _sbr_ob=$_sbr_of/usr/home/virtual_containers; _sbr_ow=drive_c ;;
     "$_sbr_of"/imagefs_shared/home/?*/.wine/drive_c/?*) _sbr_ob=$_sbr_of/imagefs_shared/home; _sbr_ow=.wine/drive_c ;;
@@ -814,6 +858,7 @@ sbr_wine_unit_of() {
   sbr_has_ctrl "$2" && return 1
   _sbr_or=${2#"$_sbr_ob"/}; _sbr_oc=${_sbr_or%%/*}; _sbr_or=${_sbr_or#*/}
   case $_sbr_oc in *:*) return 1 ;; esac
+  case $_sbr_ob in */steamapps/compatdata) case $_sbr_oc in 0|*[!0-9]*) return 1 ;; esac ;; esac
   case $_sbr_or in "$_sbr_ow"/?*) _sbr_or=${_sbr_or#"$_sbr_ow"/} ;; *) return 1 ;; esac
   case /$_sbr_or/ in *//*|*/./*|*/../*) return 1 ;; esac
   _sbr_ou=$_sbr_ob/$_sbr_oc/$_sbr_ow
@@ -852,6 +897,22 @@ sbr_wine_unit_of() {
     eval "_sbr_ou=\$_sbr_ou/\${$_sbr_oi}"
   done
   printf '%s\t%s\n' "$_sbr_ob/$_sbr_oc/$_sbr_ow" "$_sbr_ou"
+}
+
+# For sbr_wine_unit_of: $2 a file below DroidDeck's Steam root $1 (a device path) in
+# userdata/<steam id>/<appid>/ -> "<Steam root>\t<that folder>". Fails for other appids
+# (7, 760, 241100), names that aren't numbers and a path with a control character or
+# an empty, "." or ".." part.
+sbr_wine_userdata_of() {
+  sbr_has_ctrl "$2" && return 1
+  _sbr_or=${2#"$1"/userdata/}
+  case /$_sbr_or/ in *//*|*/./*|*/../*) return 1 ;; esac
+  _sbr_oi=${_sbr_or%%/*}; _sbr_or=${_sbr_or#*/}
+  _sbr_oa=${_sbr_or%%/*}; _sbr_or=${_sbr_or#*/}
+  case $_sbr_oi in ''|*[!0-9]*) return 1 ;; esac
+  case $_sbr_oa in ''|*[!0-9]*|7|760|241100) return 1 ;; esac
+  [ -n "$_sbr_or" ] || return 1
+  printf '%s\t%s\n' "$1" "$1/userdata/$_sbr_oi/$_sbr_oa"
 }
 
 # $1 package, $2 the device path of a file that is in no save folder now

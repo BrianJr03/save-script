@@ -382,7 +382,7 @@ def test_retroarch_android_data_cfg_wins(shell, root):
 
 ENABLED = (
     "retroarch,ppsspp,ppssppduo,ppsspp_free,dolphin,duckstation,aethersx2,"
-    "azahar,azaharplus,melonds,eden,eden_nightly,peanuts,bananative,gamehub_lite,gamenative"
+    "azahar,azaharplus,melonds,eden,eden_nightly,peanuts,bananative,gamehub_lite,gamenative,droiddeck"
 )
 
 

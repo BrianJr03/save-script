@@ -189,10 +189,13 @@ games_name() {
 # games_pc_name <key> prints a PC unit's name (#76). The folder's own name unless one of
 # these finds a better one, first hit wins:
 #   1. A unit named by a Steam app id (GSE Saves/<appid>, Goldberg*/<appid>,
-#      Steam/userdata/<id>/<appid>) and every unit of GameNative's xuser-STEAM_<appid>
-#      container whose folder is that id: the game's Steam name, from
+#      Steam/userdata/<id>/<appid>), every unit of GameNative's xuser-STEAM_<appid>
+#      container whose folder is that id, and every unit of DroidDeck's
+#      compatdata/<appid> (a Steam game when <appid> is under 2^31; higher ids are
+#      non-Steam shortcuts): the game's Steam name, from
 #      a. an appmanifest_<appid>.acf "name" in the app's Steam library
-#         (/data/data/<pkg>/Steam/steamapps, files/Steam/steamapps) or the prefix's
+#         (/data/data/<pkg>/Steam/steamapps, files/Steam/steamapps, DroidDeck's
+#         files/linuxfs/root/.local/share/Steam/steamapps) or the prefix's
 #         Program Files (x86)/Steam/steamapps;
 #      b. the prefix's Steam/steam_settings/configs.app.ini (Goldberg):
 #         "<appid>=./steamapps/common/<folder>";
@@ -234,12 +237,21 @@ games_pc_name() {
 games_pc_appid() {
   gai=
   case $2 in
-    */userdata/*/*) gai=${2##*/} ;;
+    */userdata/*/*|userdata/*/*) gai=${2##*/} ;;
     *) case $(printf '%s' "${2%/*}" | tr 'A-Z' 'a-z') in
          */'gse saves'|'gse saves'|*/goldberg*|goldberg*) gai=${2##*/} ;;
        esac ;;
   esac
-  case $1 in *STEAM_[0-9]*) [ "${1##*STEAM_}" = "${2##*/}" ] && gai=${2##*/} ;; esac
+  case $1 in
+    *STEAM_[0-9]*) [ "${1##*STEAM_}" = "${2##*/}" ] && gai=${2##*/} ;;
+    compatdata/*)
+      case ${1#compatdata/} in
+        ''|*[!0-9]*) ;;
+        # awk, not test: mksh's numbers are 32 bits.
+        *) awk -v a="${1#compatdata/}" 'BEGIN { exit !(length(a) <= 10 && a + 0 < 2147483648) }' &&
+             gai=${1#compatdata/} ;;
+      esac ;;
+  esac
   case $gai in ''|*[!0-9]*) return 0 ;; esac
   printf '%s\n' "$gai"
 }
@@ -252,6 +264,7 @@ games_steam_name() {
   gsp=${2%%/drive_c/*}
   for gsf in "$R/data/data/$PKG/Steam/steamapps/appmanifest_$1.acf" \
       "$R/data/data/$PKG/files/Steam/steamapps/appmanifest_$1.acf" \
+      "$R/data/data/$PKG/files/linuxfs/root/.local/share/Steam/steamapps/appmanifest_$1.acf" \
       "$R$gsp/drive_c/Program Files (x86)/Steam/steamapps/appmanifest_$1.acf"; do
     games_plain_file "$gsf" || continue
     gsn=$(head -c 65536 "$gsf" | sed -n 's/^[[:space:]]*"name"[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
@@ -668,7 +681,10 @@ games_pick() {
 #   PC_STEAM_CLOUD=skip (default backup): a unit Steam Cloud keeps is not backed up
 #     ("skip <emu> <key> in Steam Cloud"): a Steam userdata/<steam id>/<appid> folder,
 #     and every unit of a container made for one Steam game (GameNative's
-#     xuser-STEAM_<appid>) when its prefix has userdata/<steam id>/<appid>.
+#     xuser-STEAM_<appid>) when its prefix has userdata/<steam id>/<appid>. DroidDeck: its
+#     steam:userdata/<steam id>/<appid> units, and every unit of compatdata/<appid> when
+#     its Steam root has userdata/<steam id>/<appid>/remote (real Steam makes an empty
+#     userdata folder for every game played, so the folder alone says nothing).
 games_pc_hold() {
   : > "$W/ghold"
   awk -F '\t' -v cap="$PC_MAX_MB" 'FILENAME == ARGV[1] { sel[$0] = 1; next }
@@ -689,6 +705,17 @@ games_pc_hold() {
 # True when PC unit $1 (key) at device path $2 is kept by Steam Cloud (see games_pc_hold).
 games_steam_cloud() {
   case ${1#*:} in "Program Files (x86)/Steam/userdata/"*|"Program Files/Steam/userdata/"*) return 0 ;; esac
+  case $1 in steam:userdata/*) return 0 ;; esac
+  case $1 in
+    compatdata/*:*)
+      gsa=${1%%:*}; gsa=${gsa#compatdata/}
+      case $gsa in ''|*[!0-9]*) return 1 ;; esac
+      case $2 in */steamapps/compatdata/*) ;; *) return 1 ;; esac
+      for gsu in "$R${2%%/steamapps/compatdata/*}/userdata"/*/"$gsa/remote"; do
+        [ -d "$gsu" ] && [ ! -L "$gsu" ] && [ ! -L "${gsu%/remote}" ] && return 0
+      done
+      return 1 ;;
+  esac
   gsa=${1%%:*}
   case $gsa in *STEAM_[0-9]*) gsa=${gsa##*STEAM_} ;; *) return 1 ;; esac
   case $gsa in ''|*[!0-9]*) return 1 ;; esac
