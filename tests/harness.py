@@ -33,8 +33,10 @@ SHIM_BODY = {
     "getprop": 'if [ -r "$SB_ROOT/../props/$1" ]; then cat "$SB_ROOT/../props/$1"; else echo "fake-$1"; fi\n',
     # am force-stop ends the fake process unless a "stubborn" file exists.
     # With a <name>.linger file the process is still there for one more pidof.
+    # It also ends the package's other processes (uid_running) unless <name>.stay exists.
     "am": 'if [ "$1" = force-stop ] && [ ! -e "$SB_ROOT/../stubborn" ] && [ ! -e "$SB_ROOT/../pids/$2.linger" ]; then\n'
-          '  rm -f "$SB_ROOT/../pids/$2"\nfi\n',
+          '  rm -f "$SB_ROOT/../pids/$2"\nfi\n'
+          'if [ "$1" = force-stop ] && [ ! -e "$SB_ROOT/../uidps/$2.stay" ]; then rm -f "$SB_ROOT/../uidps/$2"; fi\n',
     # chmod is real (logged like the others): the run folder's mode is checked.
     "chmod": f'exec "{REAL_CHMOD}" "$@"\n',
     # pm path lists every package as installed unless $SB_ROOT/../uninstalled/<name> exists.
@@ -55,7 +57,11 @@ SHIM_BODY = {
     # ps (-A -o PID,NAME) lists "<pid> <name>" for each pid in each $SB_ROOT/../pids/<name>
     # file. A <name>.seq file of a name with a ":" (a package's other process; pidof steps
     # the package's own) answers like pidof's, one line per call.
-    "ps": 'echo "  PID NAME"\n'
+    # With UID in the columns (-o UID,PID,NAME) it lists "<uid> <pid> <name>" from each
+    # $SB_ROOT/../uidps/<package> file instead (uid_running).
+    "ps": 'case "$*" in *UID*) echo "  UID   PID NAME"\n'
+          '  for f in "$SB_ROOT/../uidps"/*; do case $f in *.stay) ;; *) [ -f "$f" ] && cat "$f" ;; esac; done; exit 0 ;; esac\n'
+          'echo "  PID NAME"\n'
           'for f in "$SB_ROOT/../pids"/*; do\n'
           '  [ -f "$f" ] || continue; n=${f##*/}\n'
           '  case $n in\n'
@@ -184,6 +190,16 @@ exec "{REAL_TAR}" "$@"
         if stubborn:
             open(os.path.join(self.tmp, "stubborn"), "w").close()
 
+    def uid_running(self, package, uid, procs, stay=False):
+        """Processes of package's uid that pidof doesn't see (Wine, box64): procs is a list of
+        (pid, name). am force-stop ends them unless stay."""
+        d = os.path.join(self.tmp, "uidps")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, package), "w") as f:
+            f.writelines(f"{uid} {pid} {name}\n" for pid, name in procs)
+        if stay:
+            open(os.path.join(d, package + ".stay"), "w").close()
+
     def uninstalled(self, package):
         """pm no longer lists package."""
         os.makedirs(os.path.join(self.tmp, "uninstalled"), exist_ok=True)
@@ -246,9 +262,10 @@ exec "{REAL_TAR}" "$@"
         # COPYFILE_DISABLE: macOS tar would add ._ AppleDouble files.
         # The watcher knobs: fast checks, a cap so no test leaves one running, and a
         # fake /proc/<pid>/cmdline so "savescript_watch" matching works without /proc.
-        # SB_RUN_UID: the run folder belongs to the test user, not root.
+        # SB_RUN_UID: the run folder belongs to the test user, not root. SB_APP_UID_MIN: an
+        # app's private folder is the test user's too (an app uid is 10000 or more).
         env = dict(os.environ, SB_ROOT=self.root, SB_SHIMLOG=self.shimlog, COPYFILE_DISABLE="1", SB_STOP_WAIT="1",
-                   SB_RUN_UID=str(os.getuid()),
+                   SB_RUN_UID=str(os.getuid()), SB_APP_UID_MIN="1",
                    SB_SH=SHELL, SB_FAKE_PROC="1", SB_WATCH_POLL="0.1", SB_WATCH_MAX="600", SB_BOOT_WAIT="20",
                    SB_INTERVAL_UNIT="1", PATH=self.shims + os.pathsep + os.environ["PATH"])
         env.update(self.extra_env)

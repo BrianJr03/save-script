@@ -88,9 +88,12 @@ cmd_prune() {
 # ---- restore: checks ----
 
 # The folders a restore of emulator $1 may write to -> $W/roots (relative to the root).
-# $2 = 1 adds the state folders.
+# $2 = 1 adds the state folders. $3 is the snapshot's .meta, for PC emulators (pc_roots).
+# -> 1 with WHY for an unsafe snapshot, 2 when there is nothing to restore to.
 restore_roots() {
-  resolve_emu "$1" || return 1
+  WHY=
+  resolve_emu "$1" || return 2
+  [ "$SAVES_SPEC" = @wine_saves ] && { pc_roots "$3"; return; }
   : > "$W/roots.all"
   while IFS="$TAB" read -r kind st p; do
     case $st in
@@ -106,7 +109,46 @@ restore_roots() {
     printf '%s\n' "${p#/}" >> "$W/roots.all"
   done < "$W/resolved"
   LC_ALL=C sort -u "$W/roots.all" > "$W/roots"
-  [ -s "$W/roots" ]
+  [ -s "$W/roots" ] || return 2
+}
+
+# PC emulators (@wine_saves, GameHub Lite and GameNative): the save folders of the files
+# in snapshot .meta $1, each found from its path by the allow-list of the wine resolver
+# (sbr_wine_unit_of), so a game goes back into its own container even when that has no
+# save for it yet, and nowhere else. The manifest is only a hint: the unpacked tree must
+# match it (check_manifest), and every member must sit in one of these folders. A
+# container is never made: one that is gone fails the restore before anything changes.
+# -> $W/roots, $W/pcunits ("<save folder>\t<key>", device paths). 1 = unsafe (a file in
+# no save folder), 2 = a container is gone or the snapshot has no files (WHY says which).
+pc_roots() {
+  meta_manifest "$1" | awk '{ p = $0; for (i = 0; i < 6; i++) p = substr(p, index(p, "\t") + 1)
+      if (p != "") { sub(/\/[^\/]*$/, "", p); print p } }' | LC_ALL=C sort -u > "$W/pcdirs"
+  [ -s "$W/pcdirs" ] || { WHY="the snapshot has no files, nothing changed"; return 2; }
+  # One lookup per folder: every file in a folder belongs to the same save folder.
+  ( . "$RESOLVER" > /dev/null 2>&1 || exit 1
+    while IFS= read -r d; do
+      if u=$(sbr_wine_unit_of "$PKG" "/$d/f"); then
+        printf 'u\t%s\t%s\n' "$u" "$(sbr_wine_key "$PKG" "${u#*"$TAB"}")"
+      else
+        printf 'x\t/%s\n' "$d"
+      fi
+    done < "$W/pcdirs" ) > "$W/pcu" 2>/dev/null || { WHY="savescript_resolve.sh is missing, nothing changed"; return 2; }
+  x=$(awk -F '\t' '$1 == "x" { print $2; exit }' "$W/pcu")
+  [ -z "$x" ] || { WHY="files in no save folder: $x"; return 1; }
+  awk -F '\t' '$1 == "u" && !s[$3]++ { print $3 "\t" $4 }' "$W/pcu" > "$W/pcunits"
+  : > "$W/roots.all"
+  while IFS="$TAB" read -r t dc u k; do
+    [ "$t" = u ] || continue
+    if [ ! -d "$R$dc" ] || [ -L "$R$dc" ]; then
+      WHY="the container of $k is gone (${k%%:*}), nothing changed"; return 2
+    fi
+    if ! ap=$(real_path "$u") || ! path_allowed "$ap" "$PKG"; then
+      WHY="unsafe target: $u is not in the app's own folder, nothing changed"; return 2
+    fi
+    printf '%s\n' "${u#/}" >> "$W/roots.all"
+  done < "$W/pcu"
+  LC_ALL=C sort -u "$W/roots.all" > "$W/roots"
+  [ -s "$W/roots" ] || { WHY="the snapshot has no files, nothing changed"; return 2; }
 }
 
 # Member names in $1 (one per line): each must be relative, without '.' or '..'
@@ -234,6 +276,27 @@ plan_restore() {
     done
   done < "$W/roots"
   : > "$W/plan"
+  # PC games: a save can go into a container that has no save for it yet, so the folders
+  # between the nearest one there and the save folder are made too, parents first
+  # (pc_roots checked that the container is there, the loop above that none is a link).
+  if [ "$pc" = 1 ]; then
+    : > "$W/pcup"
+    while IFS= read -r r; do
+      q=$r; : > "$W/pcup1"
+      while :; do
+        case $q in */*) q=${q%/*} ;; *) break ;; esac
+        if [ -e "$R/$q" ]; then
+          [ -d "$R/$q" ] || { WHY="/$q is not a folder"; return 1; }
+          break
+        fi
+        printf '%s\n' "$q" >> "$W/pcup1"
+      done
+      awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }' "$W/pcup1" >> "$W/pcup"
+    done < "$W/roots"
+    awk '!s[$0]++' "$W/pcup" | while IFS= read -r a; do
+      printf 'd\t1\t%s\t%s\n' "$(existing_parent "$a")" "$a"
+    done >> "$W/plan"
+  fi
   while IFS= read -r p; do
     t=$R/$p
     [ -L "$t" ] && { WHY="/$p is a link"; return 1; }
@@ -382,16 +445,47 @@ fix_owners() {
 
 # ---- restore ----
 
-# Force-stops package $1 and waits up to STOP_WAIT seconds for it to end.
+# Force-stops package $1 and waits up to STOP_WAIT seconds for it to end. With $2 (the
+# app's uid), every process of that uid has to end too: Wine, box64 and the game itself
+# run as the app's uid under other names (wineserver, start.exe, C:\...\game.exe), and
+# pidof only finds the package's own process. Nothing is killed beyond the force-stop.
+# -> WHY names what still runs.
 stop_package() {
+  WHY=
   am force-stop "$1" > /dev/null 2>&1
   n=0
-  while [ -n "$(pidof "$1" 2>/dev/null)" ]; do
+  while :; do
+    left=$(pidof "$1" 2>/dev/null); named=0
+    if [ -z "$left" ] && [ -n "$2" ]; then
+      named=1
+      left=$(uid_procs "$2") || { WHY="cannot list the processes of $1"; return 1; }
+      left=$(printf '%s\n' "$left" | awk 'NF { $1 = ""; sub(/^ +/, ""); n++; if (n <= 3) s = s (n > 1 ? ", " : "") $0 }
+        END { if (n > 3) s = s ", ..."; print s }' | tr '\\' /)
+    fi
+    [ -z "$left" ] && return 0
     n=$((n + 1))
-    [ $n -gt "$STOP_WAIT" ] && return 1
+    if [ $n -gt "$STOP_WAIT" ]; then
+      [ $named = 1 ] && WHY="still running: $left"
+      return 1
+    fi
     sleep 1
   done
-  return 0
+}
+
+# The processes of numeric uid $1, "<pid> <name>" per line. Fails when ps can't list
+# them by uid (no UID column), so "none listed" is never taken for "none running".
+uid_procs() {
+  ps -A -o UID,PID,NAME > "$W/ps" 2>/dev/null
+  head -n 1 "$W/ps" | grep -q UID || return 1
+  awk -v u="$1" 'NR > 1 && $1 == u { $1 = ""; sub(/^ +/, ""); print }' "$W/ps"
+}
+
+# The uid that owns package $1's private folder, or nothing.
+app_uid() {
+  case $STAT_KIND in
+    c) stat -c %u "$R/data/data/$1" 2>/dev/null ;;
+    f) stat -f %u "$R/data/data/$1" 2>/dev/null ;;
+  esac
 }
 
 rfail() {
@@ -416,7 +510,23 @@ restore_emu() {
     dir) [ -d "$rd/$sid" ] ;;
     *) false ;;
   esac || { rfail "snapshot $sid has no archive"; return 1; }
-  restore_roots "$remu" "$sstates" || { rfail "no save folders configured"; return 1; }
+  pc=0; ruid=
+  if [ "$SAVES_SPEC" = @wine_saves ]; then
+    pc=1
+    # games_steam_cloud, for the Steam Cloud warning.
+    [ "$GAMES_LOADED" = 1 ] || { need_lib savescript_games.sh restore && GAMES_LOADED=1; } || return 1
+    ruid=$(app_uid "$rpkg")
+    # An app's uid is 10000 or more (SB_APP_UID_MIN in the tests); with root's or a
+    # system uid, "every process of it" would never end.
+    case $ruid in ''|*[!0-9]*) ruid=0 ;; esac
+    [ "$ruid" -ge "${SB_APP_UID_MIN:-10000}" ] || { rfail "cannot read the app's user from /data/data/$rpkg, nothing changed"; return 1; }
+  fi
+  restore_roots "$remu" "$sstates" "$meta"
+  case $? in
+    0) ;;
+    1) log "error $remu unsafe snapshot"; say "restore failed: unsafe snapshot, nothing changed ($WHY)"; return 1 ;;
+    *) rfail "${WHY:-no save folders configured}"; return 1 ;;
+  esac
 
   stage_snapshot "$rd" "$sid" "$fmt"
   case $? in
@@ -429,7 +539,7 @@ restore_emu() {
   fi
   [ "$SIZES_ONLY" = 1 ] && log "warn $remu snapshot $sid has no hashes to check, checked sizes"
 
-  stop_package "$rpkg" || { rfail "$rpkg did not stop, nothing changed"; return 1; }
+  stop_package "$rpkg" "$ruid" || { rfail "$rpkg did not stop${WHY:+ ($WHY)}, nothing changed"; return 1; }
 
   SNAP_FORCE=1; SNAP_SUFFIX=-prerestore; SNAP_STATES=$sstates
   snap_emu "$remu" prerestore
@@ -447,10 +557,20 @@ restore_emu() {
     [ "$WORKS" = 0 ] || log "work $remu refreshed $WORKS .work folders from the restored saves"
   fi
 
-  warn=none
+  warn=none; cloud=
   [ "$sstates" = 1 ] && [ "$sver" != "$(installed_version "$rpkg")" ] && warn=version
+  if [ $pc = 1 ]; then
+    # Steam may sync its own copy over the restored save the next time the game starts.
+    ncloud=0
+    while IFS="$TAB" read -r u k; do
+      games_steam_cloud "$k" "$u" || continue
+      log "warn $remu $k in Steam Cloud, Steam may overwrite the restored save"
+      ncloud=$((ncloud + 1))
+    done < "$W/pcunits"
+    [ $ncloud = 0 ] || { warn=steam_cloud; cloud="; Steam Cloud may overwrite $ncloud of these saves"; }
+  fi
   log "restore $remu snap=$sid pre=$pre warn=$warn"
-  say "restore: $remu $sid put back ($RESTORED files), pre-restore snapshot $pre"
+  say "restore: $remu $sid put back ($RESTORED files), pre-restore snapshot $pre$cloud"
 }
 
 cmd_restore() {
