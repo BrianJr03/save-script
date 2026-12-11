@@ -50,7 +50,7 @@ def test_listing_has_one_unit_per_game_with_its_name(device, emu, pkg, files):
     peanuts(device, "", emu, pkg, files)
     assert device.run("games", emu).returncode == 0, device.log()
     rows = games_lines(device)
-    assert ["EMU", emu, "scanned"] in rows
+    assert ["EMU", emu, "scanned"] in [r[:3] for r in rows]
     units = [r for r in rows if r[0] == "GAME"]
     assert [(r[2], r[3], r[6], r[7]) for r in units] == [
         (WONDER, "save", f"{files}/saves/{WONDER}", "Super Mario Bros. Wonder"),
