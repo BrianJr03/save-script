@@ -190,12 +190,12 @@ were added after the snapshot, and games the snapshot doesn't have, are left alo
    copied there, with links copied as links (never followed). Every file must sit under
    one of the emulator's save folders (and state folders, if the snapshot has states).
    Absolute paths, `..`, links and special files are refused. If anything fails, the log
-   says `error <emu> unsafe snapshot` and nothing changes. Then the unpacked files are
-   checked against the file list in the `.meta`: the same files, each with the same hash.
-   A file missing, added or different logs `error <emu> snapshot damaged`, and nothing
-   changes. A snapshot made without `md5sum` or `sha1sum` has no hashes; its files are
-   checked by size, and the log says `warn <emu> snapshot <id> has no hashes to check,
-   checked sizes`.
+   says `error <emu> unsafe snapshot (<why, with the first file or folder at fault>)` and
+   nothing changes. Then the unpacked files are checked against the file list in the
+   `.meta`: the same files, each with the same hash. A file missing, added or different
+   logs `error <emu> snapshot damaged`, and nothing changes. A snapshot made without
+   `md5sum` or `sha1sum` has no hashes; its files are checked by size, and the log says
+   `warn <emu> snapshot <id> has no hashes to check, checked sizes`.
 2. The emulator is force-stopped. If it is still running after 10 seconds, nothing changes.
 3. A pre-restore snapshot (id ending in `-prerestore`) is taken of the current files, even
    if nothing changed since the last one. It covers every game, chosen or not
@@ -219,7 +219,9 @@ PC games (GameHub Lite, GameNative) differ in these ways:
 - Each file must be in one of the save folders a backup takes (see [PC games](#pc-games)),
   worked out from its path, so a game's save goes back into its own container even when
   that container has no save for it yet; the folders on the way are made. A file anywhere
-  else in a prefix is `error <emu> unsafe snapshot`.
+  else in a prefix is `error <emu> unsafe snapshot`. Empty folders are skipped, so a
+  pre-restore or pre-move snapshot of a save folder that holds only empty folders
+  restores.
 - A container is never made. If one in the snapshot is gone, the restore fails before
   anything changes: `restore failed: the container of <key> is gone (<container>), nothing
   changed`.

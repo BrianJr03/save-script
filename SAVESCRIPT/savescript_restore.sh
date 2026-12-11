@@ -94,7 +94,7 @@ cmd_prune() {
 # $2 = 1 adds the state folders. $3 is the snapshot's .meta, for PC emulators (pc_roots).
 # -> 1 with WHY for an unsafe snapshot, 2 when there is nothing to restore to.
 restore_roots() {
-  WHY=
+  WHY=; PC_LOOSE=0
   pc_skip_reset
   resolve_emu "$1" || return 2
   [ "$SAVES_SPEC" = @wine_saves ] && { pc_roots "$3"; return; }
@@ -156,6 +156,7 @@ pc_units() {
 # keys (stage_snapshot and check_manifest leave them out). Any other file in no save
 # folder still refuses the snapshot.
 pc_roots() {
+  PC_LOOSE=1
   pc_units "$1" || return
   awk -F '\t' '$1 == "u" { print $3 "\t" $4 }' "$W/pcu" > "$W/pcunits"
   awk -F '\t' '$1 == "r" && !s[$3]++ { print $3 }' "$W/pcu" > "$W/pcskipk"
@@ -192,9 +193,9 @@ pc_skips() {
 }
 
 # Drops what pc_skips found from the unpacked tree $1, then the folders left empty that
-# are neither in a save folder nor above one.
+# are neither in a save folder nor above one (also for every PC snapshot, PC_LOOSE=1).
 pc_unstage_skips() {
-  [ -s "$W/pcskipf" ] || [ -s "$W/pcskipd" ] || return 0
+  [ -s "$W/pcskipf" ] || [ -s "$W/pcskipd" ] || [ "$PC_LOOSE" = 1 ] || return 0
   while IFS= read -r f; do rm -f "$1/$f"; done < "$W/pcskipf"
   while IFS= read -r d; do rm -rf "$1/$d"; done < "$W/pcskipd"
   ( cd "$1" && find . -depth -type d ) 2>/dev/null | sed 's|^\./||; /^\.$/d' |
@@ -207,10 +208,15 @@ pc_unstage_skips() {
 # Member names in $1 (one per line): each must be relative, without '.' or '..'
 # parts, and under a root. -> 0 all fine, else WHY names the first bad one.
 # A PC snapshot's members that pc_skips leaves out pass too: its files, anything in its
-# folders, and the folders above them (stage_snapshot drops them after unpacking).
+# folders, and the folders above them (stage_snapshot drops them after unpacking). So
+# does any folder member of a PC snapshot (PC_LOOSE=1): a backup also takes save folders
+# that hold only empty folders (Documents/Rockstar Games/GTA IV/User Music), which no
+# file in the manifest names as a save folder. pc_unstage_skips drops the empty ones that
+# are outside the save folders; a folder there that still holds a file is refused by
+# check_tree.
 check_names() {
   [ -f "$W/pcskipf" ] && [ -f "$W/pcskipd" ] || pc_skip_reset
-  WHY=$(awk 'FILENAME == ARGV[1] { r[++n] = $0; up($0); next }
+  WHY=$(awk -v loose="$PC_LOOSE" 'FILENAME == ARGV[1] { r[++n] = $0; up($0); next }
     FILENAME == ARGV[2] { sf[$0] = 1; up($0); next }
     FILENAME == ARGV[3] { sd[++m] = $0; up($0 "/x"); next }
     function up(p) { while (sub(/\/[^\/]*$/, "", p)) above[p] = 1 }
@@ -219,7 +225,7 @@ check_names() {
       if (p == "") next
       bad = (p ~ /^\//) || (p ~ /(^|\/)\.\.?(\/|$)/)
       if (!bad) {
-        ok = (p in sf) || (p in above && $0 ~ /\/$/)
+        ok = (p in sf) || (p in above && $0 ~ /\/$/) || (loose && $0 ~ /\/$/)
         for (i = 1; i <= n && !ok; i++) if (p == r[i] || index(p, r[i] "/") == 1) ok = 1
         for (i = 1; i <= m && !ok; i++) if (p == sd[i] || index(p, sd[i] "/") == 1) ok = 1
         bad = !ok
@@ -594,14 +600,14 @@ restore_emu() {
   restore_roots "$remu" "$sstates" "$meta"
   case $? in
     0) ;;
-    1) log "error $remu unsafe snapshot"; say "restore failed: unsafe snapshot, nothing changed ($WHY)"; return 1 ;;
+    1) log "error $remu unsafe snapshot ($WHY)"; say "restore failed: unsafe snapshot, nothing changed ($WHY)"; return 1 ;;
     *) rfail "${WHY:-no save folders configured}"; return 1 ;;
   esac
 
   stage_snapshot "$rd" "$sid" "$fmt"
   case $? in
     0) ;;
-    1) log "error $remu unsafe snapshot"; say "restore failed: unsafe snapshot, nothing changed ($WHY)"; return 1 ;;
+    1) log "error $remu unsafe snapshot ($WHY)"; say "restore failed: unsafe snapshot, nothing changed ($WHY)"; return 1 ;;
     *) rfail "$WHY, nothing changed"; return 1 ;;
   esac
   if ! check_manifest "$meta"; then

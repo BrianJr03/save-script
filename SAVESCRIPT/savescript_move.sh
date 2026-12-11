@@ -193,7 +193,7 @@ mv_prepare() {
   fmt=$(meta_field "$meta" format)
   [ -f "$meta" ] && case $fmt in tgz) [ -f "$rd/$2.tar.gz" ] ;; dir) [ -d "$rd/$2" ] ;; *) false ;; esac ||
     { mv_refuse no_snapshot "no snapshot $2 of $1"; return; }
-  pc_skip_reset
+  pc_skip_reset; PC_LOOSE=1
   pc_units "$meta"
   case $? in
     0) ;;
