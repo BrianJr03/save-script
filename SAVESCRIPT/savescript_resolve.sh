@@ -324,6 +324,8 @@ sb_res_nxnative_saves() {
 # Lowercase names between "|" (a name can have spaces).
 SBR_WINE_DENY='|microsoft|temp|cef|easyanticheat|unrealengine|wine_gecko|wine_mono|gameanalytics|nwjs|user data|'
 SBR_WINE_DOCS_DENY='|downloads|music|pictures|templates|videos|'
+# The AppData list before #72, for sbr_wine_retired_of.
+SBR_WINE_DENY_OLD='|microsoft|temp|cef|'
 SBR_TAB=$(printf '\t')
 SBR_CR=$(printf '\r')
 SBR_NL='
@@ -406,7 +408,7 @@ sbr_wine_skip() {
 sbr_wine_split() {
   case $1 in
     'gse saves'|goldberg*) echo '|settings|' ;;
-    'rockstar games') echo '|launcher|social club|' ;;
+    'rockstar games') [ -z "${SBR_WINE_OLD:-}" ] || return 1; echo '|launcher|social club|' ;;
     *) return 1 ;;
   esac
 }
@@ -850,6 +852,24 @@ sbr_wine_unit_of() {
     eval "_sbr_ou=\$_sbr_ou/\${$_sbr_oi}"
   done
   printf '%s\t%s\n' "$_sbr_ob/$_sbr_oc/$_sbr_ow" "$_sbr_ou"
+}
+
+# $1 package, $2 the device path of a file that is in no save folder now
+# (sbr_wine_unit_of fails) but was in one before #72: under a folder #72 left out
+# (EasyAntiCheat, UnrealEngine, wine_gecko, wine_mono, GameAnalytics, nwjs, User Data),
+# or in Rockstar Games but not in a game's folder (Launcher, Social Club, files directly
+# in it). Prints the folder no longer backed up: <X>, Rockstar Games/<child> or Rockstar
+# Games itself. Fails for every other path, which a restore keeps refusing. Nothing on
+# the device is read.
+sbr_wine_retired_of() {
+  sbr_wine_unit_of "$1" "$2" > /dev/null && return 1
+  _sbr_rv=$(SBR_WINE_OLD=1; SBR_WINE_DENY=$SBR_WINE_DENY_OLD; sbr_wine_unit_of "$1" "$2") || return 1
+  _sbr_rv=${_sbr_rv#*"$SBR_TAB"}
+  if [ "$(sbr_lower "${_sbr_rv##*/}")" = 'rockstar games' ]; then
+    _sbr_rr=${2#"$_sbr_rv"/}
+    case $_sbr_rr in */*) _sbr_rv=$_sbr_rv/${_sbr_rr%%/*} ;; esac
+  fi
+  printf '%s\n' "$_sbr_rv"
 }
 
 # For sbr_wine_unit_of: <X> ($3) at part $1 is a save folder unless list $2 (see
