@@ -10,11 +10,13 @@
 
 # ---- prune ----
 
-# A snapshot id that prune may delete: YYYY-MM-DD_HHMMSS with an optional -prerestore.
+# A snapshot id that prune may delete: YYYY-MM-DD_HHMMSS with an optional -prerestore
+# or -premove.
 snap_id_ok() {
   case $1 in
     [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9]) return 0 ;;
     [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9]-prerestore) return 0 ;;
+    [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9]-premove) return 0 ;;
   esac
   return 1
 }
@@ -27,7 +29,8 @@ meta_field() {
 # Applies KEEP, KEEP_DAILY and the pre-restore rule to emulator $1. -> PRUNED
 # $2 = quiet: no log line when nothing was removed.
 # Keeps: the newest snapshot always; the KEEP latest; the newest of each day for the
-# last KEEP_DAILY days; every -prerestore snapshot younger than PRE_KEEP_DAYS days.
+# last KEEP_DAILY days; every -prerestore and -premove snapshot younger than
+# PRE_KEEP_DAYS days.
 prune_emu() {
   PRUNED=0
   pd=$R$DEST/$1
@@ -39,7 +42,7 @@ prune_emu() {
     snap_id_ok "$pid_" || continue
     t=$(meta_field "$pd/$m" time)
     case $t in ''|*[!0-9]*) t=0 ;; esac
-    case $pid_ in *-prerestore) pre=1 ;; *) pre=0 ;; esac
+    case $pid_ in *-prerestore|*-premove) pre=1 ;; *) pre=0 ;; esac
     printf '%s\t%s\t%s\n' "$pid_" "$t" "$pre" >> "$W/pcand"
   done < "$W/pmetas"
   awk -F '\t' -v now="$(date +%s)" -v keep="$KEEP" -v daily="$KEEP_DAILY" -v pdays="$PRE_KEEP_DAYS" '
@@ -112,15 +115,11 @@ restore_roots() {
   [ -s "$W/roots" ] || return 2
 }
 
-# PC emulators (@wine_saves, GameHub Lite and GameNative): the save folders of the files
-# in snapshot .meta $1, each found from its path by the allow-list of the wine resolver
-# (sbr_wine_unit_of), so a game goes back into its own container even when that has no
-# save for it yet, and nowhere else. The manifest is only a hint: the unpacked tree must
-# match it (check_manifest), and every member must sit in one of these folders. A
-# container is never made: one that is gone fails the restore before anything changes.
-# -> $W/roots, $W/pcunits ("<save folder>\t<key>", device paths). 1 = unsafe (a file in
-# no save folder), 2 = a container is gone or the snapshot has no files (WHY says which).
-pc_roots() {
+# The save folders of the files in PC snapshot .meta $1 (@wine_saves: GameHub Lite and
+# GameNative), each found from its path by the allow-list of the wine resolver
+# (sbr_wine_unit_of). -> $W/pcu, lines "u\t<drive_c>\t<save folder>\t<key>" (device
+# paths). 1 = unsafe (a file in no save folder, WHY names it), 2 = no files or no resolver.
+pc_units() {
   meta_manifest "$1" | awk '{ p = $0; for (i = 0; i < 6; i++) p = substr(p, index(p, "\t") + 1)
       if (p != "") { sub(/\/[^\/]*$/, "", p); print p } }' | LC_ALL=C sort -u > "$W/pcdirs"
   [ -s "$W/pcdirs" ] || { WHY="the snapshot has no files, nothing changed"; return 2; }
@@ -135,7 +134,18 @@ pc_roots() {
     done < "$W/pcdirs" ) > "$W/pcu" 2>/dev/null || { WHY="savescript_resolve.sh is missing, nothing changed"; return 2; }
   x=$(awk -F '\t' '$1 == "x" { print $2; exit }' "$W/pcu")
   [ -z "$x" ] || { WHY="files in no save folder: $x"; return 1; }
-  awk -F '\t' '$1 == "u" && !s[$3]++ { print $3 "\t" $4 }' "$W/pcu" > "$W/pcunits"
+  awk -F '\t' '!s[$3]++' "$W/pcu" > "$W/pcu.1" && mv -f "$W/pcu.1" "$W/pcu"
+}
+
+# PC emulators: the save folders of the files in snapshot .meta $1 (pc_units), so a game
+# goes back into its own container even when that has no save for it yet, and nowhere
+# else. The manifest is only a hint: the unpacked tree must match it (check_manifest),
+# and every member must sit in one of these folders. A container is never made: one
+# that is gone fails the restore before anything changes. -> $W/roots, $W/pcunits
+# ("<save folder>\t<key>"). 1 = unsafe, 2 = a container is gone or no files (WHY says which).
+pc_roots() {
+  pc_units "$1" || return
+  awk -F '\t' '{ print $3 "\t" $4 }' "$W/pcu" > "$W/pcunits"
   : > "$W/roots.all"
   while IFS="$TAB" read -r t dc u k; do
     [ "$t" = u ] || continue

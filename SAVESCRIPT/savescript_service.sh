@@ -12,7 +12,7 @@
 BLOCK=$R$RUN/boot.lock
 WANTF=$R$RUN/autostart.on
 HOMEF=$R$RUN/home
-RUN_FILES="savescript_watch.sh savescript_ctl.sh savescript_service.sh savescript_restore.sh savescript_resolve.sh savescript_games.sh savescript.conf.example"
+RUN_FILES="savescript_watch.sh savescript_ctl.sh savescript_service.sh savescript_restore.sh savescript_resolve.sh savescript_games.sh savescript_move.sh savescript.conf.example"
 
 # The running watcher's pid, or nothing.
 watch_pid() {
