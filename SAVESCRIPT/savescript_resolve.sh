@@ -351,7 +351,16 @@ sbr_no_link() {
   return 0
 }
 
-sbr_lower() { printf '%s\n' "$1" | tr 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' 'abcdefghijklmnopqrstuvwxyz'; }
+# sbr_lower_v <text> sets _sbr_lv to its lowercase (ASCII letters only). The wine scanner
+# lowercases every folder name it looks at, hundreds per emulator, so it doesn't fork where
+# the shell can do it itself: mksh's typeset -l (declared, then assigned: "typeset -l v=$1"
+# leaves the first letter alone in some mksh R59 scripts). Elsewhere (dash) tr (#82).
+if [ "$(typeset -l _sbr_t 2>/dev/null; _sbr_t=Q; printf '%s' "$_sbr_t")" = q ]; then
+  sbr_lower_v() { typeset -l _sbr_l; _sbr_l=$1; _sbr_lv=$_sbr_l; }
+else
+  sbr_lower_v() { _sbr_lv=$(printf '%s\n' "$1" | tr 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' 'abcdefghijklmnopqrstuvwxyz'); }
+fi
+sbr_lower() { sbr_lower_v "$1"; printf '%s\n' "$_sbr_lv"; }
 
 # True when $1 has a tab, a newline or a carriage return.
 sbr_has_ctrl() {
@@ -420,8 +429,8 @@ sbr_wine_skip() {
 # its children that aren't games; fails for any other folder.
 sbr_wine_split() {
   case $1 in
-    'gse saves'|goldberg*) echo '|settings|' ;;
-    'rockstar games') [ -z "${SBR_WINE_OLD:-}" ] || return 1; echo '|launcher|social club|' ;;
+    'gse saves'|goldberg*) _sbr_ws='|settings|' ;;
+    'rockstar games') [ -z "${SBR_WINE_OLD:-}" ] || return 1; _sbr_ws='|launcher|social club|' ;;
     *) return 1 ;;
   esac
 }
@@ -433,12 +442,14 @@ sbr_wine_each() {
   sbr_real_dir "${SB_ROOT:-}$1" || return 0
   for _sbr_eh in "${SB_ROOT:-}$1"/*; do
     sbr_real_dir "$_sbr_eh" || continue
-    _sbr_en=$(sbr_lower "${_sbr_eh##*/}")
+    sbr_lower_v "${_sbr_eh##*/}"; _sbr_en=$_sbr_lv
     sbr_wine_skip "$2" "$_sbr_en" && continue
-    if _sbr_es=$(sbr_wine_split "$_sbr_en"); then
+    if sbr_wine_split "$_sbr_en"; then
+      _sbr_es=$_sbr_ws
       for _sbr_gh in "$_sbr_eh"/*; do
         sbr_real_dir "$_sbr_gh" || continue
-        sbr_wine_skip "$_sbr_es" "$(sbr_lower "${_sbr_gh##*/}")" && continue
+        sbr_lower_v "${_sbr_gh##*/}"
+        sbr_wine_skip "$_sbr_es" "$_sbr_lv" && continue
         sbr_wine_unit "${_sbr_gh#"${SB_ROOT:-}"}" "$1"
       done
     else
@@ -463,7 +474,7 @@ sbr_wine_drive() {
     fi
     if sbr_real_dir "$_sbr_dh/Documents"; then
       for _sbr_dg in "$_sbr_dh/Documents"/*; do
-        sbr_real_dir "$_sbr_dg" && [ "$(sbr_lower "${_sbr_dg##*/}")" = 'my games' ] &&
+        sbr_real_dir "$_sbr_dg" && sbr_lower_v "${_sbr_dg##*/}" && [ "$_sbr_lv" = 'my games' ] &&
           sbr_wine_each "${_sbr_dg#"${SB_ROOT:-}"}" '|'
       done
       sbr_wine_each "$_sbr_du/Documents" "${SBR_WINE_DOCS_DENY}my games|"
@@ -554,7 +565,7 @@ sbr_games_shared() {
   return 0
 }
 
-sbr_lower_hex() { printf '%s\n' "$1" | tr ABCDEF abcdef; }
+sbr_lower_hex() { sbr_lower_v "$1"; printf '%s\n' "$_sbr_lv"; }
 
 # 8 hex digits to the 4 characters they spell, when those are capital letters
 # and digits (a Wii game code: 534d4e45 is SMNE). Fails otherwise.
@@ -878,7 +889,8 @@ sbr_wine_unit_of() {
         AppData/Local) [ $# -ge 5 ] && sbr_wine_of_each 5 "${SBR_WINE_DENY}steam|" "$5" "$6" ;;
         "Saved Games"/*) sbr_wine_of_each 4 '|' "$4" "$5" ;;
         Documents/*)
-          if [ "$(sbr_lower "$4")" = 'my games' ]; then
+          sbr_lower_v "$4"
+          if [ "$_sbr_lv" = 'my games' ]; then
             [ $# -ge 5 ] && sbr_wine_of_each 5 '|' "$5" "$6"
           else
             sbr_wine_of_each 4 "${SBR_WINE_DOCS_DENY}my games|" "$4" "$5"
@@ -926,7 +938,8 @@ sbr_wine_retired_of() {
   sbr_wine_unit_of "$1" "$2" > /dev/null && return 1
   _sbr_rv=$(SBR_WINE_OLD=1; SBR_WINE_DENY=$SBR_WINE_DENY_OLD; sbr_wine_unit_of "$1" "$2") || return 1
   _sbr_rv=${_sbr_rv#*"$SBR_TAB"}
-  if [ "$(sbr_lower "${_sbr_rv##*/}")" = 'rockstar games' ]; then
+  sbr_lower_v "${_sbr_rv##*/}"
+  if [ "$_sbr_lv" = 'rockstar games' ]; then
     _sbr_rr=${2#"$_sbr_rv"/}
     case $_sbr_rr in */*) _sbr_rv=$_sbr_rv/${_sbr_rr%%/*} ;; esac
   fi
@@ -937,10 +950,12 @@ sbr_wine_retired_of() {
 # SBR_WINE_DENY) names it or it has cache or crash in its name; a folder of per-game
 # folders (sbr_wine_split) takes its child <Y> ($4) instead. -> _sbr_od.
 sbr_wine_of_each() {
-  _sbr_ox=$(sbr_lower "$3")
+  sbr_lower_v "$3"; _sbr_ox=$_sbr_lv
   sbr_wine_skip "$2" "$_sbr_ox" && return 0
-  if _sbr_oy=$(sbr_wine_split "$_sbr_ox"); then
-    [ -n "$4" ] && ! sbr_wine_skip "$_sbr_oy" "$(sbr_lower "$4")" && _sbr_od=$(($1 + 1))
+  if sbr_wine_split "$_sbr_ox"; then
+    _sbr_oy=$_sbr_ws
+    sbr_lower_v "$4"
+    [ -n "$4" ] && ! sbr_wine_skip "$_sbr_oy" "$_sbr_lv" && _sbr_od=$(($1 + 1))
   else
     _sbr_od=$1
   fi
