@@ -133,6 +133,24 @@ those folders are left out, and the log says `skip <emu> <n> files no longer bac
 GameHub Lite or `xuser-STEAM_2379780:AppData/Roaming/Balatro` in GameNative, so the same
 game in two containers is two entries.
 
+A PC game's name is its folder's name unless SaveScript finds a better one, from the app's
+own files only (no network):
+
+- Folders named by a Steam app id (`GSE Saves/<appid>`, `Goldberg.../<appid>`, Steam
+  `userdata/<id>/<appid>`, and a folder named after the app id of its GameNative
+  `xuser-STEAM_<appid>` container) get the game's Steam name: from an
+  `appmanifest_<appid>.acf` in the app's Steam library, from the prefix's
+  `steam_settings/configs.app.ini`, from the folder GameNative's game drive points at
+  (`Steam/steamapps/common/<name>`; the link is only read, never followed), or else from
+  the container's one other save folder.
+- `RenPy/<game>-<number>`, `Godot/app_userdata/<game>`, `LocalLow/<company>/<game>`,
+  `PlatinumGames/<game>` and `Respawn/<game>` are named after the game when it is the only
+  folder there (and, for the last three, its name isn't a generic one like `Saves` or
+  `Data`). `com.mcleodgaming.ssf2` is Super Smash Flash 2.
+
+A name that differs from the folder's own name is a real name. Names are cleaned (control
+characters and tabs become spaces) and cut to 100 bytes.
+
 Two settings apply to PC games only:
 
 - `PC_MAX_MB` (default `50`): a chosen game whose save folder is bigger than this many
