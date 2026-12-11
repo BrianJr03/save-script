@@ -305,19 +305,27 @@ sb_res_nxnative_saves() {
 #   users/<user>/AppData/Roaming/<X>, AppData/Local/<X>, AppData/LocalLow/<X>
 #   users/<user>/Documents/<X>, Documents/My Games/<X> (any case), Saved Games/<X>
 #   users/Public/Documents/<X>
-#   AppData/Roaming/<GSE Saves or Goldberg*>/<Y>, one per game (not "settings")
+#   <X>/<Y> instead of <X> for a folder that holds one folder per game: GSE Saves and
+#   Goldberg* (<Y> is the appid or game, not "settings") and Rockstar Games (<Y> is
+#   "GTA IV", "GTA V", ...; not its Launcher or Social Club)
 #   Program Files (x86)/Steam/userdata/<steam id>/<appid> (and Program Files/...)
-# Left out: Microsoft, Temp, CEF, AppData/Local/Steam, Documents/Downloads, Music,
-# Pictures, Templates, Videos, files directly in those folders (dd_vcredist*.txt), any
-# <X> with "cache" or "crash" in its name, and Steam's appids 7 (client config), 760
-# (screenshots) and 241100 (controller configs). Inside a save folder, links and
+# Left out: AppData's Microsoft, Temp, CEF, EasyAntiCheat (anti-cheat service),
+# UnrealEngine (engine cache), wine_gecko and wine_mono (Wine's own downloads),
+# GameAnalytics (telemetry), nwjs and User Data (browser runtime data) and
+# AppData/Local/Steam; Documents/Downloads, Music, Pictures, Templates, Videos; files
+# directly in those folders (dd_vcredist*.txt); any <X> or <Y> with "cache" or "crash"
+# in its name; and Steam's appids 7 (client config), 760 (screenshots) and 241100
+# (controller configs). Names are compared in any case. Inside a save folder, links and
 # folders named *cache*, CrashDumps, Crashes, Crash Reports or CrashReports are printed
 # as "-<path>" to leave them out. A container whose name has a ":" is skipped (":" ends
 # the container in a games key), and a folder whose name has a tab, newline or carriage
 # return is printed as a "!" line instead, which the control script logs as an error.
 
-SBR_WINE_DENY=' microsoft temp cef '
-SBR_WINE_DOCS_DENY=' downloads music pictures templates videos '
+# Lowercase names between "|" (a name can have spaces).
+SBR_WINE_DENY='|microsoft|temp|cef|easyanticheat|unrealengine|wine_gecko|wine_mono|gameanalytics|nwjs|user data|'
+SBR_WINE_DOCS_DENY='|downloads|music|pictures|templates|videos|'
+# The AppData list before #72, for sbr_wine_retired_of.
+SBR_WINE_DENY_OLD='|microsoft|temp|cef|'
 SBR_TAB=$(printf '\t')
 SBR_CR=$(printf '\r')
 SBR_NL='
@@ -388,25 +396,41 @@ sbr_wine_unit() {
     done
 }
 
-# One unit per <X> folder in device folder $1, but those named in $2 (lowercase names
-# between spaces) and those with cache or crash in their name.
+# True when lowercase name $2 is in list $1 (see SBR_WINE_DENY) or has cache or crash in it.
+sbr_wine_skip() {
+  case $1 in *"|$2|"*) return 0 ;; esac
+  case $2 in *cache*|*crash*) return 0 ;; esac
+  return 1
+}
+
+# For a folder that holds one folder per game (lowercase name $1), prints the list of
+# its children that aren't games; fails for any other folder.
+sbr_wine_split() {
+  case $1 in
+    'gse saves'|goldberg*) echo '|settings|' ;;
+    'rockstar games') [ -z "${SBR_WINE_OLD:-}" ] || return 1; echo '|launcher|social club|' ;;
+    *) return 1 ;;
+  esac
+}
+
+# One unit per <X> folder in device folder $1, but those list $2 names (see
+# SBR_WINE_DENY) and those with cache or crash in their name. A folder of per-game
+# folders (sbr_wine_split) gives one unit per game folder in it instead.
 sbr_wine_each() {
   sbr_real_dir "${SB_ROOT:-}$1" || return 0
   for _sbr_eh in "${SB_ROOT:-}$1"/*; do
     sbr_real_dir "$_sbr_eh" || continue
     _sbr_en=$(sbr_lower "${_sbr_eh##*/}")
-    case $2 in *" $_sbr_en "*) continue ;; esac
-    case $_sbr_en in *cache*|*crash*) continue ;; esac
-    case $_sbr_en in
-      'gse saves'|goldberg*)
-        # Emulated Steam saves: one unit per game folder (its appid).
-        for _sbr_gh in "$_sbr_eh"/*; do
-          sbr_real_dir "$_sbr_gh" || continue
-          [ "$(sbr_lower "${_sbr_gh##*/}")" = settings ] && continue
-          sbr_wine_unit "${_sbr_gh#"${SB_ROOT:-}"}" "$1"
-        done ;;
-      *) sbr_wine_unit "${_sbr_eh#"${SB_ROOT:-}"}" "$1" ;;
-    esac
+    sbr_wine_skip "$2" "$_sbr_en" && continue
+    if _sbr_es=$(sbr_wine_split "$_sbr_en"); then
+      for _sbr_gh in "$_sbr_eh"/*; do
+        sbr_real_dir "$_sbr_gh" || continue
+        sbr_wine_skip "$_sbr_es" "$(sbr_lower "${_sbr_gh##*/}")" && continue
+        sbr_wine_unit "${_sbr_gh#"${SB_ROOT:-}"}" "$1"
+      done
+    else
+      sbr_wine_unit "${_sbr_eh#"${SB_ROOT:-}"}" "$1"
+    fi
   done
 }
 
@@ -421,17 +445,17 @@ sbr_wine_drive() {
     fi
     if sbr_real_dir "$_sbr_dh/AppData"; then
       sbr_wine_each "$_sbr_du/AppData/Roaming" "$SBR_WINE_DENY"
-      sbr_wine_each "$_sbr_du/AppData/Local" "$SBR_WINE_DENY steam "
+      sbr_wine_each "$_sbr_du/AppData/Local" "${SBR_WINE_DENY}steam|"
       sbr_wine_each "$_sbr_du/AppData/LocalLow" "$SBR_WINE_DENY"
     fi
     if sbr_real_dir "$_sbr_dh/Documents"; then
       for _sbr_dg in "$_sbr_dh/Documents"/*; do
         sbr_real_dir "$_sbr_dg" && [ "$(sbr_lower "${_sbr_dg##*/}")" = 'my games' ] &&
-          sbr_wine_each "${_sbr_dg#"${SB_ROOT:-}"}" ' '
+          sbr_wine_each "${_sbr_dg#"${SB_ROOT:-}"}" '|'
       done
-      sbr_wine_each "$_sbr_du/Documents" "$SBR_WINE_DOCS_DENY my games "
+      sbr_wine_each "$_sbr_du/Documents" "${SBR_WINE_DOCS_DENY}my games|"
     fi
-    sbr_wine_each "$_sbr_du/Saved Games" ' '
+    sbr_wine_each "$_sbr_du/Saved Games" '|'
   done
   for _sbr_ds in "Program Files (x86)" "Program Files"; do
     _sbr_dsd=$1/$_sbr_ds/Steam/userdata
@@ -806,13 +830,13 @@ sbr_wine_unit_of() {
     else
       case $3/$4 in
         AppData/Roaming|AppData/LocalLow) [ $# -ge 5 ] && sbr_wine_of_each 5 "$SBR_WINE_DENY" "$5" "$6" ;;
-        AppData/Local) [ $# -ge 5 ] && sbr_wine_of_each 5 "$SBR_WINE_DENY steam " "$5" "$6" ;;
-        "Saved Games"/*) sbr_wine_of_each 4 ' ' "$4" "$5" ;;
+        AppData/Local) [ $# -ge 5 ] && sbr_wine_of_each 5 "${SBR_WINE_DENY}steam|" "$5" "$6" ;;
+        "Saved Games"/*) sbr_wine_of_each 4 '|' "$4" "$5" ;;
         Documents/*)
           if [ "$(sbr_lower "$4")" = 'my games' ]; then
-            [ $# -ge 5 ] && sbr_wine_of_each 5 ' ' "$5" "$6"
+            [ $# -ge 5 ] && sbr_wine_of_each 5 '|' "$5" "$6"
           else
-            sbr_wine_of_each 4 "$SBR_WINE_DOCS_DENY my games " "$4" "$5"
+            sbr_wine_of_each 4 "${SBR_WINE_DOCS_DENY}my games|" "$4" "$5"
           fi ;;
       esac
     fi
@@ -830,17 +854,35 @@ sbr_wine_unit_of() {
   printf '%s\t%s\n' "$_sbr_ob/$_sbr_oc/$_sbr_ow" "$_sbr_ou"
 }
 
-# For sbr_wine_unit_of: <X> ($3) at part $1 is a save folder unless $2 (lowercase names
-# between spaces) names it or it has cache or crash in its name; GSE Saves and Goldberg*
-# take their child <Y> ($4, not "settings") instead. -> _sbr_od.
+# $1 package, $2 the device path of a file that is in no save folder now
+# (sbr_wine_unit_of fails) but was in one before #72: under a folder #72 left out
+# (EasyAntiCheat, UnrealEngine, wine_gecko, wine_mono, GameAnalytics, nwjs, User Data),
+# or in Rockstar Games but not in a game's folder (Launcher, Social Club, files directly
+# in it). Prints the folder no longer backed up: <X>, Rockstar Games/<child> or Rockstar
+# Games itself. Fails for every other path, which a restore keeps refusing. Nothing on
+# the device is read.
+sbr_wine_retired_of() {
+  sbr_wine_unit_of "$1" "$2" > /dev/null && return 1
+  _sbr_rv=$(SBR_WINE_OLD=1; SBR_WINE_DENY=$SBR_WINE_DENY_OLD; sbr_wine_unit_of "$1" "$2") || return 1
+  _sbr_rv=${_sbr_rv#*"$SBR_TAB"}
+  if [ "$(sbr_lower "${_sbr_rv##*/}")" = 'rockstar games' ]; then
+    _sbr_rr=${2#"$_sbr_rv"/}
+    case $_sbr_rr in */*) _sbr_rv=$_sbr_rv/${_sbr_rr%%/*} ;; esac
+  fi
+  printf '%s\n' "$_sbr_rv"
+}
+
+# For sbr_wine_unit_of: <X> ($3) at part $1 is a save folder unless list $2 (see
+# SBR_WINE_DENY) names it or it has cache or crash in its name; a folder of per-game
+# folders (sbr_wine_split) takes its child <Y> ($4) instead. -> _sbr_od.
 sbr_wine_of_each() {
   _sbr_ox=$(sbr_lower "$3")
-  case $2 in *" $_sbr_ox "*) return 0 ;; esac
-  case $_sbr_ox in *cache*|*crash*) return 0 ;; esac
-  case $_sbr_ox in
-    'gse saves'|goldberg*) [ -n "$4" ] && [ "$(sbr_lower "$4")" != settings ] && _sbr_od=$(($1 + 1)) ;;
-    *) _sbr_od=$1 ;;
-  esac
+  sbr_wine_skip "$2" "$_sbr_ox" && return 0
+  if _sbr_oy=$(sbr_wine_split "$_sbr_ox"); then
+    [ -n "$4" ] && ! sbr_wine_skip "$_sbr_oy" "$(sbr_lower "$4")" && _sbr_od=$(($1 + 1))
+  else
+    _sbr_od=$1
+  fi
   return 0
 }
 

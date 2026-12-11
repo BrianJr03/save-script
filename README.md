@@ -119,9 +119,16 @@ SaveScript reads only the save folders in them, one game each:
   `users/Public/Documents/<folder>`
 - the emulated Steam save folders (`GSE Saves/<appid>`, `Goldberg .../<folder>`) and Steam's
   `userdata/<id>/<appid>`
+- in `Rockstar Games`, each game's own folder (`Rockstar Games/GTA IV`), not the launcher's
+  or Social Club's
 
 Windows, the games themselves, `Temp`, `Microsoft`, Steam's own folders, caches and crash
-dumps are never read, and no link inside a prefix is followed. Each game's key is
+dumps are never read, nor folders that hold no saves: `EasyAntiCheat`, `UnrealEngine`,
+`wine_gecko`, `wine_mono`, `GameAnalytics`, `nwjs` and `User Data`. No link inside a prefix is
+followed. A game chosen as the whole `Rockstar Games` folder (before this was split) still
+backs up each game folder in it. A snapshot made before then still restores: files it has in
+those folders are left out, and the log says `skip <emu> <n> files no longer backed up
+(<folders>)`. Any other file outside the save folders still refuses the snapshot. Each game's key is
 `<container>:<folder>`, for example `virtual_containers/7281:AppData/Roaming/Balatro` in
 GameHub Lite or `xuser-STEAM_2379780:AppData/Roaming/Balatro` in GameNative, so the same
 game in two containers is two entries.

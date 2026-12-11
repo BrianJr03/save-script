@@ -21,7 +21,7 @@ MOUNTS = "/dev/block/dm-5 /data f2fs rw 0 0\n"
 BALATRO_GH = f"{gh_c('virtual_containers/7281')}/{STEAM_U}/AppData/Roaming/Balatro"
 HOLLOW = f"{gh_c('containers/0')}/{STEAM_U}/Saved Games/Hollow Knight"
 PUBLIC = f"{gh_c('containers/0')}/users/Public/Documents/Shared Game"
-ROCKSTAR = f"{gh_c('virtual_containers/2551')}/{STEAM_U}/AppData/Local/Rockstar Games"
+ROCKSTAR = f"{gh_c('virtual_containers/2551')}/{STEAM_U}/AppData/Local/Rockstar Games/GTA IV"
 GH_GAMES = "virtual_containers/7281:AppData/Roaming/Balatro|containers/0:Saved Games/Hollow Knight"
 
 BALATRO_GN = f"{gn_c('xuser-STEAM_2379780')}/{XUSER}/AppData/Roaming/Balatro"
@@ -113,8 +113,8 @@ def test_prerestore_takes_every_save_folder_of_every_container_ignoring_the_cap(
     names = gh.archive_names("gamehub_lite", pre)
     for folder in (BALATRO_GH, HOLLOW, PUBLIC, ROCKSTAR):
         assert any(n.startswith(folder[1:] + "/") for n in names), (folder, names)
-    # Rockstar's 2 MB Social Club folder is over PC_MAX_MB=1 but still in the safety copy.
-    assert f"{ROCKSTAR[1:]}/Social Club/big.bin" in names
+    # GTA IV's 2 MB folder is over PC_MAX_MB=1 but still in the safety copy.
+    assert f"{ROCKSTAR[1:]}/big.bin" in names
 
 
 def test_gamenative_round_trip_into_a_container_without_the_save_yet(gn):

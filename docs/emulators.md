@@ -84,10 +84,11 @@ user, `steamuser` in GameHub Lite and `xuser` in GameNative):
 
 | Folder | Left out |
 |---|---|
-| `users/<user>/AppData/Roaming/<X>`, `AppData/Local/<X>`, `AppData/LocalLow/<X>` | `Microsoft`, `Temp`, `CEF`, `AppData/Local/Steam` |
+| `users/<user>/AppData/Roaming/<X>`, `AppData/Local/<X>`, `AppData/LocalLow/<X>` | `Microsoft`, `Temp`, `CEF`, `EasyAntiCheat`, `UnrealEngine`, `wine_gecko`, `wine_mono`, `GameAnalytics`, `nwjs`, `User Data`, `AppData/Local/Steam` |
 | `users/<user>/Documents/<X>`, `Documents/My Games/<X>` (any case) | `Downloads`, `Music`, `Pictures`, `Templates`, `Videos` |
 | `users/<user>/Saved Games/<X>`, `users/Public/Documents/<X>` | |
 | `AppData/Roaming/GSE Saves/<appid>`, `AppData/Roaming/Goldberg*/<X>` | their `settings` folder |
+| `<AppData or Documents folder>/Rockstar Games/<game>` (`GTA IV`, `GTA V`) | `Launcher`, `Social Club` and files directly in `Rockstar Games`; a `GAMES_` key for the whole `Rockstar Games` folder (chosen before #72) stands for each game folder in it |
 | `Program Files (x86)/Steam/userdata/<id>/<appid>` (or `Program Files`) | appids 7, 760 and 241100 (Steam's own config, screenshots, controller configs) |
 
 Files directly in those folders (`dd_vcredist*.txt` logs) aren't listed, nor any `<X>` with
