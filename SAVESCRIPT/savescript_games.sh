@@ -440,6 +440,17 @@ games_pick() {
   awk -F '\t' 'FILENAME == ARGV[1] { has[$1 "\t" $2] = 1; next }
     index($0, "\t") == 0 || (($1 "\t" $2) in has)' "$W/gu" "$W/units" > "$W/gunits"
   printf '%s\n' "$gsel" | tr '|' '\n' > "$W/gsel"
+  # A chosen PC folder that is now split into per-game folders (Rockstar Games, #72)
+  # stands for each of them, so a choice made before the split still backs them up.
+  awk -F '\t' 'FILENAME == ARGV[1] { if ($2 == "pc") { pc[++n] = $1; has[$1] = 1 }; next }
+    $0 == "" { next }
+    {
+      if ($0 in has) { print; next }
+      hit = 0
+      for (i = 1; i <= n; i++) if (index(pc[i], $0 "/") == 1) { print pc[i]; hit = 1 }
+      if (!hit) print
+    }' "$W/gu" "$W/gsel" | awk '!s[$0]++' > "$W/gsel.x"
+  mv -f "$W/gsel.x" "$W/gsel"
   gseen=$R$DEST/$1/.games_seen
   cat "$gseen" > "$W/gseen" 2>/dev/null || : > "$W/gseen"
   # Chosen PC units that PC_MAX_MB or PC_STEAM_CLOUD hold back count as seen, not chosen.

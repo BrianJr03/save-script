@@ -92,6 +92,7 @@ cmd_prune() {
 # -> 1 with WHY for an unsafe snapshot, 2 when there is nothing to restore to.
 restore_roots() {
   WHY=
+  pc_skip_reset
   resolve_emu "$1" || return 2
   [ "$SAVES_SPEC" = @wine_saves ] && { pc_roots "$3"; return; }
   : > "$W/roots.all"
@@ -120,6 +121,13 @@ restore_roots() {
 # container is never made: one that is gone fails the restore before anything changes.
 # -> $W/roots, $W/pcunits ("<save folder>\t<key>", device paths). 1 = unsafe (a file in
 # no save folder), 2 = a container is gone or the snapshot has no files (WHY says which).
+#
+# A snapshot made before #72 can hold files in folders that are no longer backed up
+# (sbr_wine_retired_of: Rockstar Games/Launcher, EasyAntiCheat, ...). Those are skipped,
+# not refused, so older snapshots (pre-restore ones too) still restore: $W/pcskipf gets
+# their files, $W/pcskipd the folders holding only such files, $W/pcskipk the folders'
+# keys (stage_snapshot and check_manifest leave them out). Any other file in no save
+# folder still refuses the snapshot.
 pc_roots() {
   meta_manifest "$1" | awk '{ p = $0; for (i = 0; i < 6; i++) p = substr(p, index(p, "\t") + 1)
       if (p != "") { sub(/\/[^\/]*$/, "", p); print p } }' | LC_ALL=C sort -u > "$W/pcdirs"
@@ -129,6 +137,8 @@ pc_roots() {
     while IFS= read -r d; do
       if u=$(sbr_wine_unit_of "$PKG" "/$d/f"); then
         printf 'u\t%s\t%s\n' "$u" "$(sbr_wine_key "$PKG" "${u#*"$TAB"}")"
+      elif u=$(sbr_wine_retired_of "$PKG" "/$d/f"); then
+        printf 'r\t%s\t%s\n' "$d" "$(sbr_wine_key "$PKG" "$u")"
       else
         printf 'x\t/%s\n' "$d"
       fi
@@ -136,6 +146,7 @@ pc_roots() {
   x=$(awk -F '\t' '$1 == "x" { print $2; exit }' "$W/pcu")
   [ -z "$x" ] || { WHY="files in no save folder: $x"; return 1; }
   awk -F '\t' '$1 == "u" && !s[$3]++ { print $3 "\t" $4 }' "$W/pcu" > "$W/pcunits"
+  awk -F '\t' '$1 == "r" && !s[$3]++ { print $3 }' "$W/pcu" > "$W/pcskipk"
   : > "$W/roots.all"
   while IFS="$TAB" read -r t dc u k; do
     [ "$t" = u ] || continue
@@ -149,19 +160,60 @@ pc_roots() {
   done < "$W/pcu"
   LC_ALL=C sort -u "$W/roots.all" > "$W/roots"
   [ -s "$W/roots" ] || { WHY="the snapshot has no files, nothing changed"; return 2; }
+  pc_skips "$1"
+}
+
+# Empty skip lists (see pc_roots): every restore starts with none.
+pc_skip_reset() { : > "$W/pcskipf"; : > "$W/pcskipd"; : > "$W/pcskipk"; }
+
+# For pc_roots: the files of .meta $1 in the "r" folders of $W/pcu -> $W/pcskipf, and
+# those folders that are not a save folder or above one -> $W/pcskipd (relative paths).
+pc_skips() {
+  awk -F '\t' '$1 == "r" { print $2 }' "$W/pcu" > "$W/pcr"
+  [ -s "$W/pcr" ] || return 0
+  meta_manifest "$1" | awk 'FILENAME == ARGV[1] { r[$0] = 1; next }
+    { p = $0; for (i = 0; i < 6; i++) p = substr(p, index(p, "\t") + 1)
+      d = p; sub(/\/[^\/]*$/, "", d); if (d in r) print p }' "$W/pcr" - > "$W/pcskipf"
+  awk 'FILENAME == ARGV[1] { r[++n] = $0; next }
+    { for (i = 1; i <= n; i++) if ($0 == r[i] || index(r[i], $0 "/") == 1 || index($0, r[i] "/") == 1) next; print }' \
+    "$W/roots" "$W/pcr" > "$W/pcskipd"
+}
+
+# Drops what pc_skips found from the unpacked tree $1, then the folders left empty that
+# are neither in a save folder nor above one.
+pc_unstage_skips() {
+  [ -s "$W/pcskipf" ] || [ -s "$W/pcskipd" ] || return 0
+  while IFS= read -r f; do rm -f "$1/$f"; done < "$W/pcskipf"
+  while IFS= read -r d; do rm -rf "$1/$d"; done < "$W/pcskipd"
+  ( cd "$1" && find . -depth -type d ) 2>/dev/null | sed 's|^\./||; /^\.$/d' |
+    awk 'FILENAME == ARGV[1] { r[++n] = $0; next }
+      { for (i = 1; i <= n; i++) if ($0 == r[i] || index($0, r[i] "/") == 1 || index(r[i], $0 "/") == 1) next; print }' \
+      "$W/roots" - | while IFS= read -r d; do rmdir "$1/$d" 2>/dev/null; done
+  return 0
 }
 
 # Member names in $1 (one per line): each must be relative, without '.' or '..'
 # parts, and under a root. -> 0 all fine, else WHY names the first bad one.
+# A PC snapshot's members that pc_skips leaves out pass too: its files, anything in its
+# folders, and the folders above them (stage_snapshot drops them after unpacking).
 check_names() {
-  WHY=$(awk 'NR == FNR { r[++n] = $0; next }
+  [ -f "$W/pcskipf" ] && [ -f "$W/pcskipd" ] || pc_skip_reset
+  WHY=$(awk 'FILENAME == ARGV[1] { r[++n] = $0; up($0); next }
+    FILENAME == ARGV[2] { sf[$0] = 1; up($0); next }
+    FILENAME == ARGV[3] { sd[++m] = $0; up($0 "/x"); next }
+    function up(p) { while (sub(/\/[^\/]*$/, "", p)) above[p] = 1 }
     {
       p = $0; sub(/\/+$/, "", p)
       if (p == "") next
       bad = (p ~ /^\//) || (p ~ /(^|\/)\.\.?(\/|$)/)
-      if (!bad) { ok = 0; for (i = 1; i <= n; i++) if (p == r[i] || index(p, r[i] "/") == 1) ok = 1; bad = !ok }
+      if (!bad) {
+        ok = (p in sf) || (p in above && $0 ~ /\/$/)
+        for (i = 1; i <= n && !ok; i++) if (p == r[i] || index(p, r[i] "/") == 1) ok = 1
+        for (i = 1; i <= m && !ok; i++) if (p == sd[i] || index(p, sd[i] "/") == 1) ok = 1
+        bad = !ok
+      }
       if (bad) { print "member outside the save folders: " $0; exit }
-    }' "$W/roots" "$1")
+    }' "$W/roots" "$W/pcskipf" "$W/pcskipd" "$1")
   [ -z "$WHY" ]
 }
 
@@ -200,6 +252,7 @@ stage_snapshot() {
     rm -rf "$SRC"
     cp -RPp "$1/$2" "$SRC" 2>/dev/null || { WHY="cannot read $2"; return 2; }
     if [ -L "$SRC" ] || [ ! -d "$SRC" ]; then WHY="link or special file: $2"; return 1; fi
+    pc_unstage_skips "$SRC"
     check_tree "$SRC"
     return
   fi
@@ -213,6 +266,7 @@ stage_snapshot() {
   rm -rf "$SRC"; mkdir -p "$SRC" || { WHY="cannot write $RUN"; return 2; }
   tar $TAR_XOPTS -xf "$W/snap.tar" -C "$SRC" > /dev/null 2>&1 || { WHY="cannot unpack $2"; return 2; }
   rm -f "$W/snap.tar"
+  pc_unstage_skips "$SRC"
   check_tree "$SRC"
 }
 
@@ -222,7 +276,11 @@ stage_snapshot() {
 # least one file could only be checked by its size.
 check_manifest() {
   SIZES_ONLY=0
-  meta_manifest "$1" > "$W/mf"
+  [ -f "$W/pcskipf" ] || pc_skip_reset
+  # Files pc_skips leaves out (and stage_snapshot dropped) aren't expected.
+  meta_manifest "$1" | awk 'FILENAME == ARGV[1] { s[$0] = 1; next }
+    { p = $0; for (i = 0; i < 6; i++) p = substr(p, index(p, "\t") + 1); if (!(p in s)) print }' \
+    "$W/pcskipf" - > "$W/mf"
   ( cd "$SRC" && find . -type f ) 2>/dev/null | sed 's|^\./||' > "$W/sfiles"
   ( cd "$SRC" && case $STAT_KIND in
       c) find . -type f -exec stat -c "%s$TAB%n" {} + ;;
@@ -569,8 +627,14 @@ restore_emu() {
     done < "$W/pcunits"
     [ $ncloud = 0 ] || { warn=steam_cloud; cloud="; Steam Cloud may overwrite $ncloud of these saves"; }
   fi
+  skipped=
+  if [ -s "$W/pcskipf" ]; then
+    nskip=$(wc -l < "$W/pcskipf" | tr -d ' ')
+    log "skip $remu $nskip files no longer backed up ($(awk 'NR > 1 { printf ", " } { printf "%s", $0 }' "$W/pcskipk"))"
+    skipped="; $nskip files in folders no longer backed up were left out"
+  fi
   log "restore $remu snap=$sid pre=$pre warn=$warn"
-  say "restore: $remu $sid put back ($RESTORED files), pre-restore snapshot $pre$cloud"
+  say "restore: $remu $sid put back ($RESTORED files), pre-restore snapshot $pre$cloud$skipped"
 }
 
 cmd_restore() {

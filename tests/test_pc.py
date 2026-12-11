@@ -18,6 +18,18 @@ XUSER = "users/xuser"
 MB = 1024 * 1024
 
 
+NOT_SAVES = (
+    "AppData/Roaming/EasyAntiCheat",
+    "AppData/LocalLow/UnrealEngine",
+    "AppData/Local/UnrealEngine",
+    "AppData/Roaming/wine_gecko",
+    "AppData/Local/wine_mono",
+    "AppData/Local/GameAnalytics",
+    "AppData/Local/nwjs",
+    "AppData/Local/User Data",
+)
+
+
 def gh_c(container):
     return f"{GH}/{container}/drive_c"
 
@@ -66,13 +78,27 @@ def gamehub(device):
     link(device, f"{v}/{STEAM_U}/AppData/Roaming/Balatro/escape", "/")
     link(device, f"{v}/{STEAM_U}/AppData/Roaming/Escape", "/data/system")
     link(device, f"{GH}/virtual_containers/7281/dosdevices/z:", "/")
-    # Rockstar: a save folder with caches inside, and a big one.
+    # Rockstar Games holds one folder per game next to its launcher's and Social Club's
+    # (crash logs and caches, #72). GTA IV's is big and has a cache of its own.
     r = gh_c("virtual_containers/2551")
     device.put(f"{r}/{STEAM_U}/Documents/Rockstar Games/GTA V/Profiles/ABC/SGTA50000", "gta save")
+    device.put(f"{r}/{STEAM_U}/Documents/Rockstar Games/Social Club/Profiles/x.dat", "social")
+    device.put(f"{r}/{STEAM_U}/Documents/Rockstar Games/Launcher/launcher.log", "log")
+    device.put(f"{r}/{STEAM_U}/AppData/Local/Rockstar Games/launcher.log", "loose")
     device.put(f"{r}/{STEAM_U}/AppData/Local/Rockstar Games/Launcher/settings.dat", "launcher")
     device.put(f"{r}/{STEAM_U}/AppData/Local/Rockstar Games/Launcher/GPUCache/data_1", "c" * 2 * MB)
     device.put(f"{r}/{STEAM_U}/AppData/Local/Rockstar Games/Launcher/CrashDumps/d.dmp", "dump")
     device.put(f"{r}/{STEAM_U}/AppData/Local/Rockstar Games/Social Club/big.bin", "b" * 2 * MB)
+    device.put(f"{r}/{STEAM_U}/AppData/Local/Rockstar Games/GTA IV/Settings/SETTINGS.CFG", "gta4 settings")
+    device.put(f"{r}/{STEAM_U}/AppData/Local/Rockstar Games/GTA IV/big.bin", "g" * 2 * MB)
+    device.put(f"{r}/{STEAM_U}/AppData/Local/Rockstar Games/GTA IV/ShaderCache/s.bin", "shader")
+    # Not game saves (#72): anti-cheat, engine and Wine downloads, telemetry, browser data.
+    e = gh_c("virtual_containers/120813")
+    for rel in NOT_SAVES:
+        device.put(f"{e}/{STEAM_U}/{rel}/x.bin", "not a save")
+    # Real saves whose names are part of a left-out name ("my games", "user data").
+    device.put(f"{e}/{STEAM_U}/Documents/Games/save.sav", "games")
+    device.put(f"{e}/{STEAM_U}/AppData/LocalLow/Data/save.sav", "data")
     # "My games" in any case.
     n = gh_c("virtual_containers/10521")
     device.put(f"{n}/{STEAM_U}/Documents/My Games/NieR_Automata/SlotData_0.dat", "nier")
@@ -135,8 +161,10 @@ GH_KEYS = {
     "containers/0:users/Public/Documents/Shared Game": f"{gh_c('containers/0')}/users/Public/Documents/Shared Game",
     "virtual_containers/10521:AppData/Roaming/PlatinumGames": f"{gh_c('virtual_containers/10521')}/{STEAM_U}/AppData/Roaming/PlatinumGames",
     "virtual_containers/10521:Documents/My Games/NieR_Automata": f"{gh_c('virtual_containers/10521')}/{STEAM_U}/Documents/My Games/NieR_Automata",
-    "virtual_containers/2551:AppData/Local/Rockstar Games": f"{gh_c('virtual_containers/2551')}/{STEAM_U}/AppData/Local/Rockstar Games",
-    "virtual_containers/2551:Documents/Rockstar Games": f"{gh_c('virtual_containers/2551')}/{STEAM_U}/Documents/Rockstar Games",
+    "virtual_containers/120813:AppData/LocalLow/Data": f"{gh_c('virtual_containers/120813')}/{STEAM_U}/AppData/LocalLow/Data",
+    "virtual_containers/120813:Documents/Games": f"{gh_c('virtual_containers/120813')}/{STEAM_U}/Documents/Games",
+    "virtual_containers/2551:AppData/Local/Rockstar Games/GTA IV": f"{gh_c('virtual_containers/2551')}/{STEAM_U}/AppData/Local/Rockstar Games/GTA IV",
+    "virtual_containers/2551:Documents/Rockstar Games/GTA V": f"{gh_c('virtual_containers/2551')}/{STEAM_U}/Documents/Rockstar Games/GTA V",
     "virtual_containers/7281:AppData/Roaming/Balatro": f"{gh_c('virtual_containers/7281')}/{STEAM_U}/AppData/Roaming/Balatro",
     "virtual_containers/95662:Documents/My games/Saints Row": f"{gh_c('virtual_containers/95662')}/{STEAM_U}/Documents/My games/Saints Row",
 }
@@ -155,11 +183,14 @@ def test_gamehub_lists_one_pc_unit_per_save_folder(device):
     # Balatro's size counts its files but never what its link points at.
     bal = next(r for r in rows if r[2].endswith("Balatro"))
     assert int(bal[4]) == len("balatro gh") + len("settings")
-    # The Rockstar AppData folder counts its own files, not its caches or crash dumps.
-    rs = next(r for r in rows if r[2] == "virtual_containers/2551:AppData/Local/Rockstar Games")
-    assert int(rs[4]) == len("launcher") + 2 * MB
+    # GTA IV counts its own files, not its shader cache.
+    rs = next(r for r in rows if r[2] == "virtual_containers/2551:AppData/Local/Rockstar Games/GTA IV")
+    assert int(rs[4]) == len("gta4 settings") + 2 * MB
+    assert names["virtual_containers/2551:AppData/Local/Rockstar Games/GTA IV"] == "GTA IV"
     for word in ("Microsoft", "Temp", "Steam/", "CEF", "dd_vcredist", "Downloads", "Music", "components",
-                 "Gta5_Setting", "linked", "SECRET", "system32", "dosdevices", "Escape"):
+                 "Gta5_Setting", "linked", "SECRET", "system32", "dosdevices", "Escape", "Launcher", "Social Club",
+                 "launcher.log", "EasyAntiCheat", "UnrealEngine", "wine_gecko", "wine_mono", "GameAnalytics",
+                 "nwjs", "User Data"):
         assert word not in text, word
 
 
@@ -211,7 +242,7 @@ def test_the_same_game_in_two_containers_gets_two_keys_ending_the_same(device):
 def test_backup_takes_only_the_chosen_save_folders_and_no_links(device):
     gamehub(device)
     conf(device, "gamehub_lite", GH_PKG, "virtual_containers/7281:AppData/Roaming/Balatro|"
-                                         "virtual_containers/2551:Documents/Rockstar Games|"
+                                         "virtual_containers/2551:Documents/Rockstar Games/GTA V|"
                                          "containers/0:users/Public/Documents/Shared Game")
     assert device.run("now").returncode == 0, device.log()
     files, links = archive(device, "gamehub_lite")
@@ -225,23 +256,23 @@ def test_backup_takes_only_the_chosen_save_folders_and_no_links(device):
     assert links == []
     meta, manifest = device.meta("gamehub_lite", device.snaps("gamehub_lite")[0])
     assert meta["games"] == ("virtual_containers/7281:AppData/Roaming/Balatro|"
-                             "virtual_containers/2551:Documents/Rockstar Games|"
+                             "virtual_containers/2551:Documents/Rockstar Games/GTA V|"
                              "containers/0:users/Public/Documents/Shared Game")
     assert not [m for m in manifest if "SECRET" in "\t".join(m) or "escape" in m[-1]]
 
 
 def test_caches_inside_a_save_folder_are_left_out(device):
     gamehub(device)
-    conf(device, "gamehub_lite", GH_PKG, "virtual_containers/2551:AppData/Local/Rockstar Games", "PC_MAX_MB=10\n")
+    conf(device, "gamehub_lite", GH_PKG, "virtual_containers/2551:AppData/Local/Rockstar Games/GTA IV", "PC_MAX_MB=10\n")
     assert device.run("now").returncode == 0, device.log()
     files, _ = archive(device, "gamehub_lite")
-    base = f"{gh_c('virtual_containers/2551')[1:]}/{STEAM_U}/AppData/Local/Rockstar Games"
-    assert sorted(files) == [f"{base}/Launcher/settings.dat", f"{base}/Social Club/big.bin"]
+    base = f"{gh_c('virtual_containers/2551')[1:]}/{STEAM_U}/AppData/Local/Rockstar Games/GTA IV"
+    assert sorted(files) == [f"{base}/Settings/SETTINGS.CFG", f"{base}/big.bin"]
 
 
 def test_a_unit_over_the_cap_is_listed_but_not_backed_up(device):
     gamehub(device)
-    big = "virtual_containers/2551:AppData/Local/Rockstar Games"
+    big = "virtual_containers/2551:AppData/Local/Rockstar Games/GTA IV"
     small = "virtual_containers/7281:AppData/Roaming/Balatro"
     conf(device, "gamehub_lite", GH_PKG, f"{big}|{small}", "PC_MAX_MB=1\n")
     rows, _ = games(device, "gamehub_lite")
@@ -259,7 +290,7 @@ def test_a_unit_over_the_cap_is_listed_but_not_backed_up(device):
 
 def test_only_the_over_cap_unit_chosen_skips_the_emulator(device):
     gamehub(device)
-    big = "virtual_containers/2551:AppData/Local/Rockstar Games"
+    big = "virtual_containers/2551:AppData/Local/Rockstar Games/GTA IV"
     conf(device, "gamehub_lite", GH_PKG, big, "PC_MAX_MB=1\n")
     assert device.run("now").returncode == 0, device.log()
     assert device.snaps("gamehub_lite") == []
@@ -268,7 +299,7 @@ def test_only_the_over_cap_unit_chosen_skips_the_emulator(device):
 
 def test_no_cap_with_zero(device):
     gamehub(device)
-    big = "virtual_containers/2551:AppData/Local/Rockstar Games"
+    big = "virtual_containers/2551:AppData/Local/Rockstar Games/GTA IV"
     conf(device, "gamehub_lite", GH_PKG, big, "PC_MAX_MB=0\n")
     assert device.run("now").returncode == 0, device.log()
     files, _ = archive(device, "gamehub_lite")
@@ -345,3 +376,34 @@ def test_report_shows_the_pc_settings(device, value, want):
     device.conf(f"PC_MAX_MB={value}\nPC_STEAM_CLOUD=maybe\n")
     device.run("report")
     assert f"PC_MAX_MB={want} PC_STEAM_CLOUD=backup" in device.report()
+
+
+def test_a_choice_made_before_the_rockstar_split_backs_up_its_games(device):
+    """GAMES_ saved with the whole Rockstar Games folder (before #72) still backs up the
+    game folders in it, and never the launcher's or Social Club's."""
+    gamehub(device)
+    conf(device, "gamehub_lite", GH_PKG, "virtual_containers/2551:AppData/Local/Rockstar Games|"
+                                         "virtual_containers/2551:Documents/Rockstar Games")
+    assert device.run("now").returncode == 0, device.log()
+    files, _ = archive(device, "gamehub_lite")
+    r = f"{gh_c('virtual_containers/2551')[1:]}/{STEAM_U}"
+    assert sorted(files) == [
+        f"{r}/AppData/Local/Rockstar Games/GTA IV/Settings/SETTINGS.CFG",
+        f"{r}/AppData/Local/Rockstar Games/GTA IV/big.bin",
+        f"{r}/Documents/Rockstar Games/GTA V/Profiles/ABC/SGTA50000",
+    ]
+    assert device.meta("gamehub_lite", device.snaps("gamehub_lite")[0])[0]["games"] == (
+        "virtual_containers/2551:AppData/Local/Rockstar Games/GTA IV|"
+        "virtual_containers/2551:Documents/Rockstar Games/GTA V")
+    assert " new gamehub_lite " not in device.log()
+
+
+def test_a_missing_chosen_key_is_not_widened_for_other_kinds(device):
+    """Only PC keys stand for the folders under them: a RetroArch core folder chosen by
+    mistake doesn't pick every game in it."""
+    saves = "/data/media/0/RetroArch/saves"
+    device.conf(f'SETTLE=0\nENABLED=retroarch\nEMU_retroarch="com.retroarch|{saves}|-"\nGAMES_retroarch="mGBA"\n')
+    device.put(f"{saves}/mGBA/Metroid.srm", "m")
+    device.run("now")
+    assert device.snaps("retroarch") == []
+    assert device.log_lines()[-1].endswith("skip retroarch no chosen game found")
