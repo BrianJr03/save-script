@@ -12,6 +12,10 @@
 #   move <src emu> <id> <key> <dst emu> <container> [plan] [profile=<a>:<b>]
 #                      copy one PC game's save from a snapshot into another app or
 #                      container; plan only writes savescript_move.txt (savescript_move.sh)
+#   export <emu> <id>  write one file to move a snapshot to another device
+#   import <file> [plan] [as=<emu>] [profile=<id>]
+#                      add an exported snapshot to this device's backups (never restores);
+#                      both write savescript_transfer.txt (savescript_transfer.sh)
 #   prune [emu|all]    apply KEEP, KEEP_DAILY and the pre-restore rule (savescript_restore.sh)
 #   start              start the background watcher (savescript_watch.sh), replacing a running one
 #   stop               stop it
@@ -32,7 +36,7 @@
 # SB_ROOT (empty on the device) is put in front of every absolute path, so the tests can
 # run this file against a fake device tree.
 
-VERSION=0.1.5
+VERSION=0.1.6
 
 R=${SB_ROOT:-}
 RUN=/data/local/tmp/savescript
@@ -779,7 +783,7 @@ need_restore_lib() {
 cleanup() {
   [ -n "$W" ] && rm -rf "$W"
   [ -n "$MARKER" ] && rm -f "$MARKER"
-  rm -rf "$R$RUN/stage.$$" "$R$RUN/move.$$"
+  rm -rf "$R$RUN/stage.$$" "$R$RUN/move.$$" "$R$RUN/xfer.$$"
   unlock_snap
   [ "${SB_FAKE_PROC:-0}" = 1 ] && rm -rf "$R$PROC/$$"
   return 0
@@ -821,7 +825,7 @@ main() {
   # Tests only: a /proc/<pid> entry under SB_ROOT, so lock owners look alive.
   [ "${SB_FAKE_PROC:-0}" = 1 ] && mkdir -p "$R$PROC/$$"
   load_conf
-  case $1 in list|report|games|restore|move|prune|now|start|stop|autostart|uninstall) note_dead_watcher ;; esac
+  case $1 in list|report|games|restore|move|export|import|prune|now|start|stop|autostart|uninstall) note_dead_watcher ;; esac
   case $1 in
     list) cmd_list "$2" ;;
     report) detect_tools; cmd_report ;;
@@ -830,11 +834,14 @@ main() {
     move)
       detect_tools; need_restore_lib move && need_lib savescript_games.sh move && GAMES_LOADED=1 &&
         need_lib savescript_move.sh move && shift && cmd_move "$@" ;;
+    export|import)
+      detect_tools; need_restore_lib "$1" && need_lib savescript_games.sh "$1" && GAMES_LOADED=1 &&
+        need_lib savescript_transfer.sh "$1" && c=$1 && shift && "cmd_$c" "$@" ;;
     prune) need_restore_lib prune && cmd_prune "$2" ;;
     now) detect_tools; cmd_now "$2" "$3" ;;
     start|stop|uninstall) detect_tools; need_service_lib "$1" && "cmd_$1" ;;
     autostart) detect_tools; need_service_lib autostart && cmd_autostart "$2" ;;
-    *) echo "usage: savescript_ctl.sh now [emu|all] [reason] | list [emu] | report | games [emu|all] | restore <emu> <id> | move <src emu> <id> <key> <dst emu> <container> [plan] [profile=<a>:<b>] | prune [emu|all] | start | stop | autostart on|off | uninstall"; return 2 ;;
+    *) echo "usage: savescript_ctl.sh now [emu|all] [reason] | list [emu] | report | games [emu|all] | restore <emu> <id> | move <src emu> <id> <key> <dst emu> <container> [plan] [profile=<a>:<b>] | export <emu> <id> | import <file> [plan] [as=<emu>] [profile=<id>] | prune [emu|all] | start | stop | autostart on|off | uninstall"; return 2 ;;
   esac
   rc=$?
   trim_log

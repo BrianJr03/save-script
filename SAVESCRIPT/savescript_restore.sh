@@ -601,7 +601,13 @@ restore_emu() {
   case $? in
     0) ;;
     1) log "error $remu unsafe snapshot ($WHY)"; say "restore failed: unsafe snapshot, nothing changed ($WHY)"; return 1 ;;
-    *) rfail "${WHY:-no save folders configured}"; return 1 ;;
+    *)
+      # An imported PC snapshot of a container this device doesn't have goes in with
+      # move; "needs-move" is a stable code for ThorSM (savescript_transfer.sh).
+      case $pc:$(meta_field "$meta" reason):$WHY in
+        "1:imported:the container of "*) rfail "needs-move: $WHY"; return 1 ;;
+      esac
+      rfail "${WHY:-no save folders configured}"; return 1 ;;
   esac
 
   stage_snapshot "$rd" "$sid" "$fmt"
