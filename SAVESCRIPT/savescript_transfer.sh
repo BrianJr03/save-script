@@ -332,6 +332,7 @@ tr_import() {
 
   tr_check || return
   tr_rewrite || return
+  tr_exists || return
   [ "$TR_MODE" = plan ] && return 0
   tr_add
 }
@@ -568,10 +569,10 @@ tr_rewrite() {
   return 0
 }
 
-# Adds the checked snapshot to DEST/<target>/ -> TR_NID.
-tr_add() {
+# The id without -imported or -imported<n> -> base, and a refusal when the same files
+# were imported before (plan and run alike). Reads only.
+tr_exists() {
   dir=$R$DEST/$TR_TGT
-  mkdir -p "$dir" 2>/dev/null && [ -d "$dir" ] || { tr_refuse write-failed "cannot write $DEST/$TR_TGT"; return; }
   base=$TR_SID
   while :; do
     case $base in
@@ -587,6 +588,12 @@ tr_add() {
       m=${m##*/}; tr_refuse exists "already imported as ${m%.meta}"; return
     fi
   done
+  return 0
+}
+
+# Adds the checked snapshot to DEST/<target>/ (after tr_exists) -> TR_NID.
+tr_add() {
+  mkdir -p "$dir" 2>/dev/null && [ -d "$dir" ] || { tr_refuse write-failed "cannot write $DEST/$TR_TGT"; return; }
   TR_NID=$base-imported; n=2
   while [ -e "$dir/$TR_NID.meta" ] || [ -e "$dir/$TR_NID.tar.gz" ] || [ -e "$dir/$TR_NID" ]; do
     TR_NID=$base-imported$n; n=$((n + 1))

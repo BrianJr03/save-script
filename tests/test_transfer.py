@@ -341,6 +341,22 @@ def test_import_never_restores_and_ids_stay_unique(fake_a, fake_b):
         assert fake_b.meta("fake", f"{sid}-imported{n}")[0]["reason"] == "imported"
 
 
+def test_plan_finds_a_snapshot_already_imported(fake_a, fake_b):
+    sid, path = export(fake_a, "fake")
+    f = carry(path, fake_b)
+    assert fake_b.run("import", f).returncode == 0, fake_b.log()
+    before = files_under(fake_b, "/data/media/0")
+    r = fake_b.run("import", f, "plan")
+    assert r.returncode == 1
+    lines = result(fake_b)
+    assert lines[0][3:] == ["import", "plan"] and lines[1] == ["FILE", f]
+    assert [r[0] for r in lines[2:]] == ["SRC", "TARGET", "GAME", "ERROR"]
+    assert records(fake_b, "ERROR") == [["exists", f"already imported as {sid}-imported"]]
+    after = files_under(fake_b, "/data/media/0")
+    after.pop("savescript_status.txt", None), before.pop("savescript_status.txt", None)
+    assert after == before
+
+
 def test_an_imported_snapshot_exported_again_keeps_one_suffix(fake_a, fake_b, tmp_path):
     sid, path = export(fake_a, "fake")
     assert fake_b.run("import", carry(path, fake_b)).returncode == 0
