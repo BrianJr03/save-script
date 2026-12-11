@@ -50,7 +50,7 @@ AUTOSTART=
 
 # The emulators to back up, by id, separated by commas. Empty = every EMU_ line below.
 # A commented-out EMU_ line is not used even when its id is listed here.
-ENABLED=retroarch,ppsspp,ppssppduo,ppsspp_free,dolphin,duckstation,aethersx2,azahar,azaharplus,melonds,eden,eden_nightly,peanuts,bananative,gamehub_lite,gamenative
+ENABLED=retroarch,ppsspp,ppssppduo,ppsspp_free,dolphin,duckstation,aethersx2,azahar,azaharplus,melonds,eden,eden_nightly,peanuts,bananative,gamehub_lite,gamenative,droiddeck
 
 # One line per emulator:
 #   EMU_<id>="<package>|<saves>|<states>"
@@ -187,6 +187,16 @@ EMU_bananative="dev.bananative.android|@nxnative_saves|-"
 # new emulators in 0.1.5: gamehub_lite gamenative
 EMU_gamehub_lite="gamehub.lite|@wine_saves|-"
 EMU_gamenative="app.gamenative|@wine_saves|-"
+
+# DroidDeck (a Linux launcher with real Steam): saves inside the Wine prefixes of its
+# internal Steam library, files/linuxfs/root/.local/share/Steam/steamapps/compatdata/<id>/
+# pfx/drive_c, by the same allow-list (seen on the user's Thor). A Steam game's <id> is
+# its appid; a non-Steam game's is a big number. A key is compatdata/<id>:<folder in
+# drive_c>, for example compatdata/4689340:AppData/Roaming/Godot, and Steam's own
+# userdata/<steam id>/<appid> folders (only those with files) are steam:userdata/<steam
+# id>/<appid>. Games on an SD card or in DroidDeck's other stores (Epic, GOG) are not read.
+# new emulators in 0.1.6: droiddeck
+EMU_droiddeck="com.droiddeck.launcher|@wine_saves|-"
 
 # PC games only: a chosen game whose save folder is bigger than PC_MAX_MB megabytes is
 # listed but not backed up, and the log says "skip <emu> <key> over PC_MAX_MB=<n>"

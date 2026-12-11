@@ -7,7 +7,7 @@ import re
 
 from harness import RUN
 
-NEW = ("peanuts", "bananative", "gamehub_lite", "gamenative")
+NEW = ("peanuts", "bananative", "gamehub_lite", "gamenative", "droiddeck")
 ADDED = " config: added " + " ".join(NEW)
 
 
@@ -17,10 +17,11 @@ def example(device):
 
 def old_conf(device, enabled=None, eol="\n"):
     """A savescript.conf made from an example without Peanuts, Banana (new in 0.1.4), GameHub
-    Lite and GameNative (new in 0.1.5): a 0.1.3 one, with the user's own edits."""
+    Lite and GameNative (new in 0.1.5) and DroidDeck (new in 0.1.6): a 0.1.3 one, with the user's own
+    edits."""
     lines = []
     for line in example(device).split("\n"):
-        if re.match(r"EMU_(peanuts|bananative|gamehub_lite|gamenative)=", line) or line.startswith("# new emulators in "):
+        if re.match(r"EMU_(peanuts|bananative|gamehub_lite|gamenative|droiddeck)=", line) or line.startswith("# new emulators in "):
             continue
         if line.startswith("ENABLED="):
             line = enabled if enabled is not None else line.replace("," + ",".join(NEW), "") + "   # mine"
@@ -96,7 +97,7 @@ def test_an_emulator_commented_out_by_the_user_is_not_added(device):
     text = old_conf(device) + "#" + ex_line(device, "peanuts") + "\n"
     write_conf(device, text)
     start(device)
-    assert added(device)[0].endswith(" config: added bananative gamehub_lite gamenative")
+    assert added(device)[0].endswith(" config: added bananative gamehub_lite gamenative droiddeck")
     assert "\nEMU_peanuts=" not in read_conf(device)
 
 
