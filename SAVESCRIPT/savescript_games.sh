@@ -181,8 +181,160 @@ games_name() {
     nxnative:*) games_switch_name "$2" ;;
     retroarch:*) printf '%s\n' "${2##*/}" ;;
     melonds:*) printf '%s\n' "$2" ;;
-    wine:*) printf '%s\n' "${2##*/}" ;;
+    wine:*) games_pc_name "$2" ;;
   esac
+}
+
+# ---- PC game names ----
+# games_pc_name <key> prints a PC unit's name (#76). The folder's own name unless one of
+# these finds a better one, first hit wins:
+#   1. A unit named by a Steam app id (GSE Saves/<appid>, Goldberg*/<appid>,
+#      Steam/userdata/<id>/<appid>) and every unit of GameNative's xuser-STEAM_<appid>
+#      container whose folder is that id: the game's Steam name, from
+#      a. an appmanifest_<appid>.acf "name" in the app's Steam library
+#         (/data/data/<pkg>/Steam/steamapps, files/Steam/steamapps) or the prefix's
+#         Program Files (x86)/Steam/steamapps;
+#      b. the prefix's Steam/steam_settings/configs.app.ini (Goldberg):
+#         "<appid>=./steamapps/common/<folder>";
+#      c. for an xuser-STEAM_<appid> container, the folder a dosdevices drive link points
+#         at, when that is <app's folder>/Steam/steamapps/common/<folder>. The link is
+#         only read (readlink), never followed;
+#      d. the name of the container's one other unit (Balatro next to its GSE
+#         Saves/2379780), by rules 2 to 4 or its folder's name.
+#   2. RenPy/<game>-<digits> and Godot/app_userdata/<game>, when there is one game.
+#   3. LocalLow/<company>/<game>, PlatinumGames/<game> and Respawn/<game>, when there is
+#      one folder in it and its name isn't generic (Saves, Data, Config, ...).
+#   4. A short list: com.mcleodgaming.ssf2 is Super Smash Flash 2.
+# Names are data from the apps' files: control characters become spaces, they are
+# trimmed and cut to 100 bytes, and never used as a path. Files are only read when they
+# are plain files, and nothing is read through a link.
+GAMES_PC_NAME_MAX=100
+
+games_pc_name() {
+  gpk=$1; gpc=${gpk%%:*}; gpr=${gpk#*:}
+  gpp=$(awk -F '\t' -v k="$gpk" '$1 == k { print $5; exit }' "$W/gu" 2>/dev/null)
+  gpn=
+  case $gpp in /*) ;; *) gpp= ;; esac
+  if [ -n "$gpp" ]; then
+    gpa=$(games_pc_appid "$gpc" "$gpr")
+    if [ -n "$gpa" ]; then
+      gpn=$(games_steam_name "$gpa" "$gpp" "$gpc")
+      if [ -z "$gpn" ] && gps=$(games_pc_sibling "$gpc" "$gpk") && [ -n "$gps" ]; then
+        gpn=$(games_pc_engine "${gps#*"$TAB"}" "$R${gps%%"$TAB"*}")
+        [ -n "$gpn" ] || { gpn=${gps#*"$TAB"}; gpn=${gpn##*/}; }
+      fi
+    fi
+    [ -n "$gpn" ] || gpn=$(games_pc_engine "$gpr" "$R$gpp")
+  fi
+  gpn=$(games_clean_name "$gpn")
+  if [ -n "$gpn" ]; then printf '%s\n' "$gpn"; else printf '%s\n' "${gpr##*/}"; fi
+}
+
+# The Steam app id a unit is named by ($1 container, $2 path in drive_c), or nothing.
+games_pc_appid() {
+  gai=
+  case $2 in
+    */userdata/*/*) gai=${2##*/} ;;
+    *) case $(printf '%s' "${2%/*}" | tr 'A-Z' 'a-z') in
+         */'gse saves'|'gse saves'|*/goldberg*|goldberg*) gai=${2##*/} ;;
+       esac ;;
+  esac
+  case $1 in *STEAM_[0-9]*) [ "${1##*STEAM_}" = "${2##*/}" ] && gai=${2##*/} ;; esac
+  case $gai in ''|*[!0-9]*) return 0 ;; esac
+  printf '%s\n' "$gai"
+}
+
+# True when $1 (an SB_ROOT path) is a plain file, not a link.
+games_plain_file() { [ -f "$1" ] && [ ! -L "$1" ]; }
+
+# Steam name of app id $1 for the unit at device path $2 in container $3 (see above).
+games_steam_name() {
+  gsp=${2%%/drive_c/*}
+  for gsf in "$R/data/data/$PKG/Steam/steamapps/appmanifest_$1.acf" \
+      "$R/data/data/$PKG/files/Steam/steamapps/appmanifest_$1.acf" \
+      "$R$gsp/drive_c/Program Files (x86)/Steam/steamapps/appmanifest_$1.acf"; do
+    games_plain_file "$gsf" || continue
+    gsn=$(head -c 65536 "$gsf" | sed -n 's/^[[:space:]]*"name"[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
+    [ -n "$gsn" ] && { printf '%s\n' "$gsn"; return 0; }
+  done
+  gsf="$R$gsp/drive_c/Program Files (x86)/Steam/steam_settings/configs.app.ini"
+  if games_plain_file "$gsf"; then
+    gsn=$(head -c 65536 "$gsf" | tr -d '\r' | sed -n "s|^[[:space:]]*$1[[:space:]]*=[[:space:]]*\./steamapps/common/\([^/]*\)/*\$|\1|p" | head -n 1)
+    [ -n "$gsn" ] && { printf '%s\n' "$gsn"; return 0; }
+  fi
+  case $3 in *STEAM_"$1") ;; *) return 0 ;; esac
+  for gsl in "$R$gsp/dosdevices"/*; do
+    [ -L "$gsl" ] || continue
+    gst=$(readlink "$gsl" 2>/dev/null) || continue
+    for gsb in "/data/user/0/$PKG" "/data/data/$PKG"; do
+      case $gst in "$gsb/Steam/steamapps/common/"?*) ;; *) continue ;; esac
+      gsn=${gst#"$gsb/Steam/steamapps/common/"}; gsn=${gsn%/}
+      case $gsn in */*|.|..) continue ;; esac
+      printf '%s\n' "$gsn"; return 0
+    done
+  done
+  return 0
+}
+
+# "<device path>\t<path in drive_c>" of the one other unit in container $1 that isn't
+# named by an app id (key $2 is the unit asking), or nothing.
+games_pc_sibling() {
+  awk -F '\t' -v c="$1" -v k="$2" '$2 == "pc" && $1 != k && index($1, c ":") == 1 {
+      r = substr($1, length(c) + 2); n = r; sub(/.*\//, "", n); l = tolower(r)
+      if (n ~ /^[0-9]+$/ || l ~ /(^|\/)(gse saves|goldberg[^\/]*|userdata)\//) next
+      c2++; out = $5 "\t" r
+    } END { if (c2 == 1) print out }' "$W/gu" 2>/dev/null
+}
+
+# The one folder in host folder $1, or nothing (none, several, or a link).
+games_one_dir() {
+  god=
+  for gof in "$1"/*; do
+    [ -d "$gof" ] && [ ! -L "$gof" ] || continue
+    [ -z "$god" ] || return 0
+    god=${gof##*/}
+  done
+  printf '%s\n' "$god"
+}
+
+# Names from engine and publisher folders: $1 path in drive_c, $2 the unit's host path.
+games_pc_engine() {
+  gel=$(printf '%s' "$1" | tr 'A-Z' 'a-z')
+  case $gel in
+    */com.mcleodgaming.ssf2) echo 'Super Smash Flash 2' ;;
+    */roaming/renpy|*/renpy)
+      gen=$(games_one_dir "$2")
+      case $gen in *-[0-9]*) gen=${gen%-*} ;; esac
+      printf '%s\n' "$gen" ;;
+    */godot) [ -d "$2/app_userdata" ] && [ ! -L "$2/app_userdata" ] && games_one_dir "$2/app_userdata" ;;
+    appdata/locallow/*|*/platinumgames|*/respawn)
+      # Unity keeps LocalLow/<company>/<game>; a lone folder with a generic name is
+      # part of the game, not its name.
+      gen=$(games_one_dir "$2")
+      case $(printf '%s' "$gen" | tr 'A-Z' 'a-z') in
+        save|saves|savedata|savegames|saved|data|config|configs|profiles|profile|logs|settings|unity|cache) ;;
+        *) printf '%s\n' "$gen" ;;
+      esac ;;
+  esac
+}
+
+# Name $1 made safe for the games file: control characters (tabs too) become spaces,
+# spaces trimmed, at most GAMES_PC_NAME_MAX bytes (a cut character is dropped), "-" alone
+# is no name.
+games_clean_name() {
+  printf '%s' "$1" | LC_ALL=C tr '\000-\037\177' ' ' | LC_ALL=C awk -v m="$GAMES_PC_NAME_MAX" '
+    { s = s (NR > 1 ? " " : "") $0 }
+    END {
+      sub(/^ +/, "", s); sub(/ +$/, "", s)
+      if (length(s) > m) {
+        s = substr(s, 1, m)
+        # Drop a UTF-8 character the cut split: trailing continuation bytes and their lead.
+        while (length(s) && substr(s, length(s), 1) >= "\200" && substr(s, length(s), 1) < "\300") s = substr(s, 1, length(s) - 1)
+        if (length(s) && substr(s, length(s), 1) >= "\300") s = substr(s, 1, length(s) - 1)
+        sub(/ +$/, "", s)
+      }
+      if (s != "-") print s
+    }'
 }
 
 # ---- Switch game names ----
