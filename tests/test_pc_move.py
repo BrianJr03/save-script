@@ -366,7 +366,7 @@ def test_copy_from_an_old_snapshot_skips_folders_no_longer_backed_up(device):
     assert get_bytes(device, f"{dst}/Settings/SETTINGS.CFG") == OLD_FILES[f"{ROCKSTAR}/GTA IV/Settings/SETTINGS.CFG"]
     assert not os.path.exists(device.dev(f"{gn_c(GN_GTA)}/{XUSER}/AppData/Local/Rockstar Games/Launcher"))
     assert re.search(r" skip gamehub_lite 5 files no longer backed up \(", device.log(), re.M)
-    assert device.status()["state"].endswith("; 5 files in folders no longer backed up were left out")
+    assert "no longer backed up" not in device.status()["state"]
 
 
 def test_a_retired_folder_cannot_be_copied(device):

@@ -413,11 +413,9 @@ mv_go() {
     log "warn $MV_DST $MV_DC:${MV_KEY#*:} profile folders differ: $MV_NOTE"
     note="$note; profile folders differ ($MV_NOTE)" ;; esac
   # Folders of the snapshot that are no longer backed up (pc_skips) were left out, as in
-  # a restore; they are never part of the game being copied.
+  # a restore: logged, but not in the status line, as they are never part of this game.
   if [ -s "$W/pcskipf" ]; then
-    nskip=$(wc -l < "$W/pcskipf" | tr -d ' ')
-    log "skip $MV_SRC $nskip files no longer backed up ($(awk 'NR > 1 { printf ", " } { printf "%s", $0 }' "$W/pcskipk"))"
-    note="$note; $nskip files in folders no longer backed up were left out"
+    log "skip $MV_SRC $(wc -l < "$W/pcskipf" | tr -d ' ') files no longer backed up ($(awk 'NR > 1 { printf ", " } { printf "%s", $0 }' "$W/pcskipk"))"
   fi
   log "move $MV_SRC $MV_KEY -> $MV_DST $MV_DC files=$RESTORED pre=$pre warn=${MV_WARN:-none}"
   mv_write done
