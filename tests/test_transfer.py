@@ -239,6 +239,32 @@ def test_a_profile_only_in_profiles_dat_counts(eden_a, tmp_path):
     assert manifest and all(f"/{UID_B}/" in m[6] for m in manifest)
 
 
+THOR_UID = "08C5103E910BEEBD07E2CF83793323AB"
+THOR_STRAY = "BD07E2CF83793323AB00000000000000"
+
+
+def test_thor_profiles_dat_decodes_and_a_stray_folder_is_ignored(eden_a, tmp_path):
+    """The Thor's Eden Nightly (read-only adb check, 2026-12-11): profiles.dat entry 0 is
+    ab 23 33 79 83 cf e2 07 bd ee 0b 91 3e 10 c5 08, name "Eden", and the save folder has
+    that profile's folder plus a stray one."""
+    b = device_at(tmp_path, "b", NIGHTLY_CONF)
+    for uid in (THOR_UID, THOR_STRAY):
+        b.put(f"{eden_save(NIGHTLY_PKG)}/{ZERO16}/{uid}/{OTHER_TID}/x.bin", "b")
+    data = bytearray(0x650)
+    data[16:32] = bytes.fromhex("ab23337983cfe207bdee0b913e10c508")
+    data[16 + 40:16 + 44] = b"Eden"
+    host = b.dev(f"/data/media/0/Android/data/{NIGHTLY_PKG}/files/nand/system/save/8000000000000010/su/avators/profiles.dat")
+    os.makedirs(os.path.dirname(host), exist_ok=True)
+    with open(host, "wb") as f:
+        f.write(bytes(data))
+    sid, path = export(eden_a, "eden")
+    r = b.run("import", carry(path, b), "as=eden_nightly")
+    assert r.returncode == 0, (b.log(), result(b))
+    assert records(b, "PROFILE") == [[THOR_UID, "Eden"]]
+    _, manifest = b.meta("eden_nightly", f"{sid}-imported")
+    assert manifest and all(f"/{THOR_UID}/{TID}/" in m[6] for m in manifest)
+
+
 def test_no_profile_is_refused(eden_a, tmp_path):
     b = device_at(tmp_path, "b", EDEN_CONF)
     sid, path = export(eden_a, "eden")

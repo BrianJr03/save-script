@@ -39,11 +39,12 @@
 #     (@nxnative_saves) never map: a PC game goes to another app with "move".
 #   - Eden-family Switch saves (a saves path ending in nand/user/save): the profile user id
 #     in nand/user/save/0000000000000000/<user id>/ becomes this device's. With several
-#     profiles one must be chosen (profile=). The device's profiles are the non-zero user
-#     id folders there plus the ones in nand/system/save/8000000000000010/su/avators/
-#     profiles.dat (yuzu's layout: 16 header bytes, then 8 entries of 0xC8 bytes: the
-#     uuid, then the name at 0x28, 32 bytes UTF-8; the folder is the uuid's high 8 bytes
-#     then its low 8 bytes, each little endian, in capital hex).
+#     profiles one must be chosen (profile=). The device's profiles are the ones in
+#     nand/system/save/8000000000000010/su/avators/profiles.dat, or without it the
+#     non-zero user id folders there. profiles.dat (yuzu's layout, checked on the Thor):
+#     16 header bytes, then 8 entries of 0xC8 bytes: the uuid, then the name at 0x28,
+#     32 bytes UTF-8; the folder is the uuid's high 8 bytes then its low 8 bytes, each
+#     little endian, in capital hex.
 #
 # "import request" reads savescript_import_request.txt (tab separated, CR ignored,
 # unknown lines skipped):
@@ -388,16 +389,19 @@ tr_targets() {
 }
 
 # The profiles of the Eden-family save folder $1 (device path) -> $W/tprof, lines
-# "<user id>\t<name or ->", sorted.
+# "<user id>\t<name or ->", sorted. profiles.dat, when it lists any profile, is the list:
+# a user id folder it doesn't have is a leftover (the Thor has
+# BD07E2CF83793323AB00000000000000 beside its one profile, 08C5103E910BEEBD07E2CF83793323AB).
+# Without profiles.dat, the non-zero user id folders are the profiles.
 tr_profiles() {
-  : > "$W/tprof.all"
+  : > "$W/tprof.dirs"; : > "$W/tprof.dat"
   for d in "$R$1/$TR_ZERO16"/*; do
     [ -d "$d" ] && [ ! -L "$d" ] || continue
     n=${d##*/}
     case $n in *[!0-9A-Fa-f]*) continue ;; esac
     [ ${#n} = 32 ] || continue
     case $n in *[!0]*) ;; *) continue ;; esac
-    printf '%s\t-\n' "$(printf '%s\n' "$n" | tr abcdef ABCDEF)" >> "$W/tprof.all"
+    printf '%s\t-\n' "$(printf '%s\n' "$n" | tr abcdef ABCDEF)" >> "$W/tprof.dirs"
   done
   pf=$R${1%/user/save}/system/save/8000000000000010/su/avators/profiles.dat
   if [ -f "$pf" ] && [ ! -L "$pf" ]; then
@@ -416,11 +420,10 @@ tr_profiles() {
       }' | while IFS="$TAB" read -r u fm; do
         nm=$(games_clean_name "$(games_print "$fm")")
         printf '%s\t%s\n' "$u" "${nm:--}"
-      done >> "$W/tprof.all"
+      done >> "$W/tprof.dat"
   fi
-  # A name from profiles.dat wins over the folder's "-".
-  awk -F '\t' '{ if (!($1 in n) || n[$1] == "-") n[$1] = $2 } END { for (u in n) print u "\t" n[u] }' "$W/tprof.all" |
-    LC_ALL=C sort > "$W/tprof"
+  if [ -s "$W/tprof.dat" ]; then tps=$W/tprof.dat; else tps=$W/tprof.dirs; fi
+  awk -F '\t' '!s[$1]++' "$tps" | LC_ALL=C sort > "$W/tprof"
 }
 
 # Eden family: PROFILE lines, the profile to write the snapshot's user saves to -> TR_UID

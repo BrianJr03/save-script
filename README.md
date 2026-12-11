@@ -70,7 +70,7 @@ lines of the log.
 | `restore <emu> <id>` | Put a snapshot back. See [Restore](#restore). |
 | `move <src-emu> <id> <key> <dst-emu> <container> [plan] [profile=<a>:<b>]` | Copy one PC game's save from a snapshot into another app or container. See [Copy a PC save to another app](#copy-a-pc-save-to-another-app). |
 | `export <emu> <id>` | Write one snapshot to a file you can move to another device. See [Move saves to another device](#move-saves-to-another-device). |
-| `import <file> [plan] [as=<emu>] [profile=<id>]` | Add an exported snapshot to this device's backups. It never restores by itself. |
+| `import <file> [plan] [as=<emu>] [profile=<id>]` | Add an exported snapshot to this device's backups. It never restores by itself. See [Move saves to another device](#move-saves-to-another-device). |
 | `prune [emu\|all]` | Delete old snapshots by the retention rules below. `now` also prunes an emulator after each new snapshot. |
 | `start` | Start the watcher. See [Watcher](#watcher). |
 | `stop` | Stop the watcher |
@@ -305,13 +305,15 @@ Exporting the same snapshot again replaces the file.
 Copy the file to the other device (anywhere in its internal storage or on an SD card), then
 run `sh savescript_ctl.sh import <path of the file>` there. The snapshot is added to that
 device's backups as `<snapshot-id>-imported` (`-imported2`, `-imported3`, ... when that id is
-taken) with `reason=imported` in its `.meta`. Nothing is restored: use `restore` on the new
+taken) with `reason=imported` in its `.meta`. A snapshot that was itself imported keeps
+one `-imported`, never `-imported-imported`. Nothing is restored: use `restore` on the new
 snapshot when you want it, with all of restore's checks and its pre-restore snapshot.
 Imported snapshots are never pruned.
 
-- The file is checked like any snapshot: only the header, the archive and its manifest,
-  plain files and folders, every file in the emulator's save folders on this device, and
-  every file matching its manifest. Importing the same snapshot twice is refused.
+- The file is checked like any snapshot: it may hold only the header, the archive and its
+  manifest; the archive only plain files and folders, all inside the emulator's save
+  folders on this device; and every file must match its manifest. Importing the same
+  snapshot twice is refused.
 - `as=<emu>` adds it to a related app: one whose `EMU_` line is the same but for its
   package (Eden to Eden Nightly, PPSSPP Gold to PPSSPP). The paths are changed to that
   app's folder. Any other app is refused. PC saves are imported into the same app; copy a
