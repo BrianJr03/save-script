@@ -81,15 +81,23 @@ lines of the log.
 
 `sh savescript_ctl.sh games [emu|all]` writes `savescript_games.txt` next to the script
 (a new file each time, renamed over the old one). It only reads; nothing is backed up or
-changed. `all` (the default) lists the enabled emulators. Every line is tab separated:
+changed. `all` (the default) lists the enabled emulators. `games <emu>` (new in 0.1.7) lists
+that one again and keeps the other emulators' lines from the last list, so one emulator's
+list is quick to refresh; before 0.1.7 it wrote only that emulator. Every line is tab
+separated:
 
     GAMES   <unix time>  <SaveScript version>
-    EMU     <emu> <scanned|not_installed|no_folder|disabled>
+    EMU     <emu> <scanned|not_installed|no_folder|disabled> <unix time of its scan>
     GAME    <emu> <key> <kind> <bytes> <modified> <path> <name or ->
 
 - One `EMU` line per `EMU_` line in the config, before that emulator's games. `disabled`
-  means it isn't in `ENABLED` and wasn't scanned; `no_folder` means none of its folders
-  exist yet.
+  means it isn't in `ENABLED` and wasn't scanned (`games <emu>` doesn't scan it either);
+  `no_folder` means none of its folders exist yet. The last field is when that emulator was
+  listed: after `games <emu>`, the others keep their own time. An `EMU` line from an older
+  list, with no time, gets that list's `GAMES` time.
+- `games <emu>` keeps the others only when the last list starts with a `GAMES` line; without
+  one it lists just that emulator. An emulator taken out of `ENABLED` since then becomes a
+  `disabled` line, and one taken out of the config is dropped.
 - `key` names the game: a title id or game code (`0004000000055d00`, `SMNE`, `ULUS10041`),
   or a file name (`mGBA/Super Metroid (USA)`). It never has a tab, a `|` or both kinds of
   quote; a game whose key would is left out and logged.

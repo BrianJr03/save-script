@@ -8,6 +8,7 @@ import tarfile
 import pytest
 
 from harness import Device
+from test_games import VERSION
 from test_pc import GH_PKG, STEAM_U, gh_c
 
 DEST = "/data/media/0/SaveBackups"
@@ -153,7 +154,7 @@ def test_export_file_holds_header_snapshot_and_meta(eden_a):
         assert sorted(t.getnames()) == sorted(["savescript_export.txt", f"{sid}.tar.gz", f"{sid}.meta"])
         hdr = t.extractfile("savescript_export.txt").read().decode().splitlines()
     rows = {line.split("\t")[0]: line.split("\t")[1:] for line in hdr}
-    assert rows["EXPORT"][:2] == ["1", "0.1.6"]
+    assert rows["EXPORT"][:2] == ["1", VERSION]
     assert rows["EMU"] == ["eden", EDEN_PKG, "0.0.4"]
     assert rows["SNAPSHOT"] == [sid, str(os.path.getsize(eden_a.dev(f"{DEST}/eden/{sid}.tar.gz")))]
     assert rows["SPEC"] == [eden_save(EDEN_PKG), "-"]
@@ -179,7 +180,7 @@ def test_eden_to_nightly_rewrites_package_and_profile_then_restores(eden_a, nigh
     assert records(nightly_b, "SRC")[0][:3] == ["eden", EDEN_PKG, sid]
     fields, manifest = nightly_b.meta("eden_nightly", nid)
     assert fields["reason"] == "imported" and fields["emu"] == "eden_nightly" and fields["package"] == NIGHTLY_PKG
-    assert fields["id"] == nid and fields["import"] == f"eden {EDEN_PKG} {sid} 0.1.6"
+    assert fields["id"] == nid and fields["import"] == f"eden {EDEN_PKG} {sid} {VERSION}"
     want = f"{eden_save(NIGHTLY_PKG)[1:]}/{ZERO16}/{UID_B}/{TID}"
     assert sorted(m[6] for m in manifest) == [f"{want}/save.bin", f"{want}/sub/extra.bin"]
     assert nightly_b.archive_names("eden_nightly", nid) == [f"{want}/save.bin", f"{want}/sub/extra.bin"]

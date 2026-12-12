@@ -121,7 +121,8 @@ def read_games(device, emus=None):
     for line in lines[1:-1]:
         f = line.split("\t")
         if f[0] == "EMU":
-            assert len(f) == 3 and f[2] in ("scanned", "not_installed", "no_folder", "disabled"), line
+            # The 4th field (#83): when this emulator was scanned.
+            assert len(f) == 4 and f[2] in ("scanned", "not_installed", "no_folder", "disabled") and f[3].isdigit(), line
             assert not [r for r in rows if r["emu"] == f[1]], "the EMU line comes first"
             if emus is not None:
                 emus[f[1]] = f[2]
@@ -206,7 +207,8 @@ def test_all_means_the_enabled_emulators(device):
     put(device, f"{MEDIA}/Other/b.srm")
     assert {r["emu"] for r in run_games(device)} == {"fake"}
     assert {r["emu"] for r in run_games(device, "all")} == {"fake"}
-    assert {r["emu"] for r in run_games(device, "other")} == {"other"}
+    # Not enabled: not scanned, and the others stay (#83).
+    assert {r["emu"] for r in run_games(device, "other")} == {"fake"}
 
 
 def test_an_emu_line_for_every_emulator(device):
@@ -226,16 +228,19 @@ def test_an_emu_line_for_every_emulator(device):
     assert emus == {"fake": "scanned", "gone": "not_installed", "empty": "scanned", "off": "disabled"}
     assert {r["emu"] for r in rows} == {"fake"}
     lines = device.read(games_file(device)).splitlines()
-    assert lines[1] == "EMU\tfake\tscanned" and lines[-1] == "EMU\toff\tdisabled"
+    assert lines[1].startswith("EMU\tfake\tscanned\t") and lines[-1].startswith("EMU\toff\tdisabled\t")
     assert any(line.endswith("error commented no usable EMU_commented line") for line in device.log_lines())
     # A folder that isn't there while the app is installed; one emulator asked for by name.
     os.rmdir(device.dev(f"{MEDIA}/Empty"))
+    # "games <emu>" keeps the other emulators' lines (#83), and doesn't scan one that isn't
+    # enabled.
     device.run("games", "empty")
     read_games(device, emus := {})
-    assert emus == {"empty": "no_folder"}
+    assert emus == {"fake": "scanned", "gone": "not_installed", "empty": "no_folder", "off": "disabled"}
     device.run("games", "off")
-    read_games(device, emus := {})
-    assert emus == {"off": "scanned"}
+    _, rows = read_games(device, emus := {})
+    assert emus == {"fake": "scanned", "gone": "not_installed", "empty": "no_folder", "off": "disabled"}
+    assert {r["emu"] for r in rows} == {"fake"}
 
 
 def test_emulator_without_a_scanner_is_one_shared_unit(device):

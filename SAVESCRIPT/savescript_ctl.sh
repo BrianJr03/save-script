@@ -7,7 +7,8 @@
 #                      reason is manual (default), close or interval (the watcher's)
 #   list [emu]         write savescript_list.txt: one SNAP line per snapshot
 #   report             write savescript_report.txt: config, tools, paths, last log lines
-#   games [emu|all]    write savescript_games.txt: each emulator's games (savescript_games.sh)
+#   games [emu|all]    write savescript_games.txt: each emulator's games (savescript_games.sh);
+#                      games <emu> refreshes one and keeps the others
 #   restore <emu> <id> put a snapshot back (savescript_restore.sh)
 #   move <src emu> <id> <key> <dst emu> <container> [plan] [profile=<a>:<b>]
 #                      copy one PC game's save from a snapshot into another app or
@@ -36,7 +37,7 @@
 # SB_ROOT (empty on the device) is put in front of every absolute path, so the tests can
 # run this file against a fake device tree.
 
-VERSION=0.1.6
+VERSION=0.1.7
 
 R=${SB_ROOT:-}
 RUN=/data/local/tmp/savescript

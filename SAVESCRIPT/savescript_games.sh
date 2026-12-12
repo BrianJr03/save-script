@@ -5,11 +5,15 @@
 # games [emu|all] writes savescript_games.txt next to savescript_ctl.sh (a temp file,
 # then a rename). Lines are tab separated:
 #   GAMES  <unix time>  <savescript version>                      (first line)
-#   EMU    <emu> <scanned|not_installed|no_folder|disabled>
+#   EMU    <emu> <scanned|not_installed|no_folder|disabled> <unix time of its scan>
 #   GAME   <emu> <key> <kind> <bytes> <mtime> <path> <name or ->
 # Each EMU line comes before its emulator's GAME lines. "all" (the default) scans the
-# enabled emulators and adds a disabled line for every other EMU_ line; "games <emu>"
-# scans that one. kind is save, state, shared, card or pc; a game's states are separate
+# enabled emulators and adds a disabled line for every other EMU_ line, each EMU line
+# with the time of that run. "games <emu>" (#83) scans that one (one that isn't enabled
+# only gets its disabled line) and keeps the others' lines from the file there
+# (games_merge): kept emulators keep their own scan time, so it can be older than the
+# GAMES time. Before 0.1.7 an EMU line had 3 fields and "games <emu>" wrote only that
+# emulator. kind is save, state, shared, card or pc; a game's states are separate
 # state lines with the same key. bytes is the total size of the unit's files, mtime
 # the newest one's unix time, path the unit's main device path (no SB_ROOT), name
 # UTF-8. Keys are exact text with no tab, no "|" and not both quote characters; a
@@ -211,17 +215,74 @@ games_name() {
 # Names are data from the apps' files: control characters become spaces, they are
 # trimmed and cut to 100 bytes, and never used as a path. Files are only read when they
 # are plain files, and nothing is read through a link.
+# The names in 1a and 1b are read once per emulator per run (games_steam_table), not per
+# unit, and the lookups use no extra processes where the shell allows (#82).
 GAMES_PC_NAME_MAX=100
+
+# games_lower_v <text> sets glv to its lowercase (ASCII letters), without a fork where
+# the shell can (mksh's typeset -l; see sbr_lower_v in savescript_resolve.sh).
+if [ "$(typeset -l _gl_t 2>/dev/null; _gl_t=Q; printf '%s' "$_gl_t")" = q ]; then
+  games_lower_v() { typeset -l _gl_l; _gl_l=$1; glv=$_gl_l; }
+else
+  games_lower_v() { glv=$(printf '%s' "$1" | tr 'A-Z' 'a-z'); }
+fi
+
+# The Steam names of PC emulator $PKG's units in $W/gu (rules 1a and 1b) -> $W/steamnames,
+# lines "<file>\t<app id>\t<name>": each appmanifest_<id>.acf's "name" in the app's
+# Steam libraries and in each unit's prefix, and each "<id>=./steamapps/common/<folder>"
+# of a prefix's configs.app.ini. One awk for all of them; only the first 64 KB of each
+# file is read, as before.
+games_steam_table() {
+  : > "$W/steamnames"
+  awk -F '\t' '{ p = $5; if (sub(/\/drive_c\/.*/, "", p) && !s[p]++) print p }' "$W/gu" > "$W/gprefixes"
+  set --
+  for gsf in "$R/data/data/$PKG/Steam/steamapps"/appmanifest_*.acf \
+      "$R/data/data/$PKG/files/Steam/steamapps"/appmanifest_*.acf \
+      "$R/data/data/$PKG/files/linuxfs/root/.local/share/Steam/steamapps"/appmanifest_*.acf; do
+    games_plain_file "$gsf" && set -- "$@" "$gsf"
+  done
+  while IFS= read -r gsp; do
+    for gsf in "$R$gsp/drive_c/Program Files (x86)/Steam/steamapps"/appmanifest_*.acf \
+        "$R$gsp/drive_c/Program Files (x86)/Steam/steam_settings/configs.app.ini"; do
+      games_plain_file "$gsf" && set -- "$@" "$gsf"
+    done
+  done < "$W/gprefixes"
+  [ $# -gt 0 ] || return 0
+  awk 'FNR == 1 { n = 0; done = 0; f = FILENAME; ini = (f ~ /\/configs\.app\.ini$/)
+      id = f; sub(/.*\/appmanifest_/, "", id); sub(/\.acf$/, "", id) }
+    { n += length($0) + 1; if (n > 65536 || done) next; l = $0; sub(/\r$/, "", l) }
+    !ini && l ~ /^[[:space:]]*"name"[[:space:]]*"/ {
+      v = l; sub(/^[[:space:]]*"name"[[:space:]]*"/, "", v); i = index(v, "\""); if (!i) next
+      v = substr(v, 1, i - 1); gsub(/\t/, " ", v); if (v != "") print f "\t" id "\t" v; done = 1; next }
+    ini && l ~ /^[[:space:]]*[0-9]+[[:space:]]*=[[:space:]]*\.\/steamapps\/common\/[^\/]+\/*$/ {
+      a = l; sub(/^[[:space:]]*/, "", a); sub(/[[:space:]]*=.*/, "", a)
+      v = l; sub(/.*\.\/steamapps\/common\//, "", v); sub(/\/*$/, "", v); gsub(/\t/, " ", v)
+      if (!s[f, a]++) print f "\t" a "\t" v }' "$@" > "$W/steamnames" 2>/dev/null
+  return 0
+}
+
+# Sets gsn to the name for file $1 and app id $2 in $W/steamnames; fails when there is none.
+games_steam_find() {
+  gsn=
+  [ -s "$W/steamnames" ] || return 1
+  while IFS="$TAB" read -r gtf gta gtn; do
+    [ "$gtf" = "$1" ] && [ "$gta" = "$2" ] && { gsn=$gtn; return 0; }
+  done < "$W/steamnames"
+  return 1
+}
 
 games_pc_name() {
   gpk=$1; gpc=${gpk%%:*}; gpr=${gpk#*:}
-  gpp=$(awk -F '\t' -v k="$gpk" '$1 == k { print $5; exit }' "$W/gu" 2>/dev/null)
+  gpp=
+  while IFS="$TAB" read -r gu1 gu2 gu3 gu4 gu5; do
+    [ "$gu1" = "$gpk" ] && { gpp=$gu5; break; }
+  done < "$W/gu"
   gpn=
   case $gpp in /*) ;; *) gpp= ;; esac
   if [ -n "$gpp" ]; then
-    gpa=$(games_pc_appid "$gpc" "$gpr")
+    games_pc_appid "$gpc" "$gpr"; gpa=$gai
     if [ -n "$gpa" ]; then
-      gpn=$(games_steam_name "$gpa" "$gpp" "$gpc")
+      games_steam_name "$gpa" "$gpp" "$gpc"; gpn=$gsn
       if [ -z "$gpn" ] && gps=$(games_pc_sibling "$gpc" "$gpk") && [ -n "$gps" ]; then
         gpn=$(games_pc_engine "${gps#*"$TAB"}" "$R${gps%%"$TAB"*}")
         [ -n "$gpn" ] || { gpn=${gps#*"$TAB"}; gpn=${gpn##*/}; }
@@ -233,12 +294,13 @@ games_pc_name() {
   if [ -n "$gpn" ]; then printf '%s\n' "$gpn"; else printf '%s\n' "${gpr##*/}"; fi
 }
 
-# The Steam app id a unit is named by ($1 container, $2 path in drive_c), or nothing.
+# The Steam app id a unit is named by ($1 container, $2 path in drive_c) -> gai, or empty.
 games_pc_appid() {
   gai=
   case $2 in
     */userdata/*/*|userdata/*/*) gai=${2##*/} ;;
-    *) case $(printf '%s' "${2%/*}" | tr 'A-Z' 'a-z') in
+    *) games_lower_v "${2%/*}"
+       case $glv in
          */'gse saves'|'gse saves'|*/goldberg*|goldberg*) gai=${2##*/} ;;
        esac ;;
   esac
@@ -252,29 +314,26 @@ games_pc_appid() {
              gai=${1#compatdata/} ;;
       esac ;;
   esac
-  case $gai in ''|*[!0-9]*) return 0 ;; esac
-  printf '%s\n' "$gai"
+  case $gai in ''|*[!0-9]*) gai= ;; esac
+  return 0
 }
 
 # True when $1 (an SB_ROOT path) is a plain file, not a link.
 games_plain_file() { [ -f "$1" ] && [ ! -L "$1" ]; }
 
-# Steam name of app id $1 for the unit at device path $2 in container $3 (see above).
+# Steam name of app id $1 for the unit at device path $2 in container $3 (see above) ->
+# gsn, or empty. Rules 1a and 1b come from $W/steamnames (games_steam_table).
 games_steam_name() {
+  gsn=
   gsp=${2%%/drive_c/*}
   for gsf in "$R/data/data/$PKG/Steam/steamapps/appmanifest_$1.acf" \
       "$R/data/data/$PKG/files/Steam/steamapps/appmanifest_$1.acf" \
       "$R/data/data/$PKG/files/linuxfs/root/.local/share/Steam/steamapps/appmanifest_$1.acf" \
-      "$R$gsp/drive_c/Program Files (x86)/Steam/steamapps/appmanifest_$1.acf"; do
-    games_plain_file "$gsf" || continue
-    gsn=$(head -c 65536 "$gsf" | sed -n 's/^[[:space:]]*"name"[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
-    [ -n "$gsn" ] && { printf '%s\n' "$gsn"; return 0; }
+      "$R$gsp/drive_c/Program Files (x86)/Steam/steamapps/appmanifest_$1.acf" \
+      "$R$gsp/drive_c/Program Files (x86)/Steam/steam_settings/configs.app.ini"; do
+    games_steam_find "$gsf" "$1" && [ -n "$gsn" ] && return 0
   done
-  gsf="$R$gsp/drive_c/Program Files (x86)/Steam/steam_settings/configs.app.ini"
-  if games_plain_file "$gsf"; then
-    gsn=$(head -c 65536 "$gsf" | tr -d '\r' | sed -n "s|^[[:space:]]*$1[[:space:]]*=[[:space:]]*\./steamapps/common/\([^/]*\)/*\$|\1|p" | head -n 1)
-    [ -n "$gsn" ] && { printf '%s\n' "$gsn"; return 0; }
-  fi
+  gsn=
   case $3 in *STEAM_"$1") ;; *) return 0 ;; esac
   for gsl in "$R$gsp/dosdevices"/*; do
     [ -L "$gsl" ] || continue
@@ -282,10 +341,11 @@ games_steam_name() {
     for gsb in "/data/user/0/$PKG" "/data/data/$PKG"; do
       case $gst in "$gsb/Steam/steamapps/common/"?*) ;; *) continue ;; esac
       gsn=${gst#"$gsb/Steam/steamapps/common/"}; gsn=${gsn%/}
-      case $gsn in */*|.|..) continue ;; esac
-      printf '%s\n' "$gsn"; return 0
+      case $gsn in */*|.|..) gsn=; continue ;; esac
+      return 0
     done
   done
+  gsn=
   return 0
 }
 
@@ -312,7 +372,7 @@ games_one_dir() {
 
 # Names from engine and publisher folders: $1 path in drive_c, $2 the unit's host path.
 games_pc_engine() {
-  gel=$(printf '%s' "$1" | tr 'A-Z' 'a-z')
+  games_lower_v "$1"; gel=$glv
   case $gel in
     */com.mcleodgaming.ssf2) echo 'Super Smash Flash 2' ;;
     */roaming/renpy|*/renpy)
@@ -324,7 +384,8 @@ games_pc_engine() {
       # Unity keeps LocalLow/<company>/<game>; a lone folder with a generic name is
       # part of the game, not its name.
       gen=$(games_one_dir "$2")
-      case $(printf '%s' "$gen" | tr 'A-Z' 'a-z') in
+      games_lower_v "$gen"
+      case $glv in
         save|saves|savedata|savegames|saved|data|config|configs|profiles|profile|logs|settings|unity|cache) ;;
         *) printf '%s\n' "$gen" ;;
       esac ;;
@@ -526,20 +587,22 @@ games_assign() {
 games_emu() {
   if ! games_units "$1"; then
     log "error $1 no usable EMU_$1 line"
-    [ -n "$(conf_get "EMU_$1")" ] && printf 'EMU\t%s\tno_folder\n' "$1"
+    [ -n "$(conf_get "EMU_$1")" ] && printf 'EMU\t%s\tno_folder\t%s\n' "$1" "$GSCAN_T"
     return 0
   fi
   if [ ! -s "$W/srcs" ]; then
-    if not_installed "$PKG"; then printf 'EMU\t%s\tnot_installed\n' "$1"; else printf 'EMU\t%s\tno_folder\n' "$1"; fi
+    if not_installed "$PKG"; then printf 'EMU\t%s\tnot_installed\t%s\n' "$1" "$GSCAN_T"; else printf 'EMU\t%s\tno_folder\t%s\n' "$1" "$GSCAN_T"; fi
     return 0
   fi
-  printf 'EMU\t%s\tscanned\n' "$1"
+  printf 'EMU\t%s\tscanned\t%s\n' "$1" "$GSCAN_T"
   games_walk "$W/gm"
   games_assign
   while IFS= read -r b; do
     log "games $1: skipped a unit (tab, | or both quotes in its key): $(printf '%s' "$b" | tr '\t' ' ')"
   done < "$W/gbad"
   [ -s "$W/gu" ] || return 0
+  : > "$W/steamnames"
+  [ "$GSCAN" = wine ] && games_steam_table
   # The first name a key's candidates give.
   : > "$W/gn"; named=
   while IFS="$TAB" read -r k s p; do
@@ -555,17 +618,25 @@ games_emu() {
 
 cmd_games() {
   : > "$W/gemus.off"
+  GSCAN_T=$(date +%s)
+  enabled_emus > "$W/gen.on"
   case $1 in
     ''|all)
-      enabled_emus > "$W/gemus"
+      cp "$W/gen.on" "$W/gemus"
       defined_emus | while IFS= read -r ge; do grep -qxF "$ge" "$W/gemus" || echo "$ge"; done > "$W/gemus.off" ;;
     *)
       if ! valid_id "$1"; then say "games failed: '$1' is not a valid emulator id"; return 2; fi
-      echo "$1" > "$W/gemus" ;;
+      # An emulator that isn't enabled isn't scanned, as in "games all".
+      if grep -qxF -- "$1" "$W/gen.on" || [ -z "$(conf_get "EMU_$1")" ]; then
+        echo "$1" > "$W/gemus"
+      else
+        : > "$W/gemus"; echo "$1" > "$W/gemus.off"
+      fi ;;
   esac
   : > "$W/games"
   while IFS= read -r ge; do games_emu "$ge" >> "$W/games"; done < "$W/gemus"
-  while IFS= read -r ge; do printf 'EMU\t%s\tdisabled\n' "$ge" >> "$W/games"; done < "$W/gemus.off"
+  while IFS= read -r ge; do printf 'EMU\t%s\tdisabled\t%s\n' "$ge" "$GSCAN_T" >> "$W/games"; done < "$W/gemus.off"
+  case $1 in ''|all) ;; *) games_merge "$1" ;; esac
   if ! { printf 'GAMES\t%s\t%s\n' "$(date +%s)" "$VERSION"; cat "$W/games"; } > "$GAMESF.tmp" 2>/dev/null ||
       ! mv -f "$GAMESF.tmp" "$GAMESF" 2>/dev/null; then
     rm -f "$GAMESF.tmp" 2>/dev/null
@@ -573,6 +644,44 @@ cmd_games() {
     return 1
   fi
   say "games written to $GAMESF (units: $(grep -c "^GAME$TAB" "$W/games"))"
+}
+
+# games <emu> (#83): $W/games (the fresh lines of emulator $1) merged into the current
+# savescript_games.txt, when its first line is a GAMES header: $1's old lines give way
+# to the fresh ones, in the place of its old EMU line (else before the first disabled
+# line); other enabled emulators of the config keep their lines (a 3-field EMU line from
+# 0.1.6 gets the old GAMES time); an emulator of the config that isn't enabled becomes
+# one disabled line (and every such emulator the file lacks gets one at the end); other
+# lines are dropped. Without a usable file, $W/games stays as it is.
+games_merge() {
+  tr -d '\r' < "$GAMESF" > "$W/gold" 2>/dev/null || return 0
+  defined_emus > "$W/gen.def"
+  awk -F '\t' -v t="$1" -v now="$GSCAN_T" -v out="$W/games.m" '
+    FILENAME == ARGV[1] { def[$0] = 1; dl[++nd] = $0; next }
+    FILENAME == ARGV[2] { on[$0] = 1; next }
+    FILENAME == ARGV[3] { fresh[++nf] = $0; next }
+    FNR == 1 { if ($1 != "GAMES" || $2 !~ /^[0-9]+$/) { bad = 1; exit } gt = $2; next }
+    $1 == "EMU" && NF >= 3 {
+      e = $2
+      if (e == t) { if (!at) at = n + 1; next }
+      if (!(e in def) || (e in seen)) next
+      seen[e] = 1
+      if (!(e in on)) { line[++n] = "EMU\t" e "\tdisabled\t" now; next }
+      line[++n] = (NF == 3) ? $0 "\t" gt : $0; next
+    }
+    $1 == "GAME" && NF >= 8 { e = $2; if (e != t && (e in def) && (e in on)) line[++n] = $0; next }
+    END {
+      if (bad || FNR == 0) exit 3
+      if (!at) { for (i = 1; i <= n; i++) if (line[i] ~ /^EMU\t[^\t]*\tdisabled(\t|$)/) { at = i; break } }
+      if (!at) at = n + 1
+      for (i = 1; i <= n + 1; i++) {
+        if (i == at) for (j = 1; j <= nf; j++) print fresh[j] > out
+        if (i <= n) print line[i] > out
+      }
+      for (k = 1; k <= nd; k++) { e = dl[k]; if (!(e in on) && !(e in seen) && e != t) print "EMU\t" e "\tdisabled\t" now > out }
+    }' "$W/gen.def" "$W/gen.on" "$W/games" "$W/gold"
+  [ $? = 0 ] && [ -f "$W/games.m" ] && mv -f "$W/games.m" "$W/games"
+  return 0
 }
 
 # ---- per-game backup (GAMES_<emu>) ----
