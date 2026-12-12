@@ -107,7 +107,9 @@ def run_counted(device):
     open(device.shimlog, "w").close()
     r = device.run("games", "all")
     assert r.returncode == 0, device.log()
-    calls = [c.split(" ", 1)[0] for c in device.shim_calls()]
+    # The log holds raw arguments (tr ranges, folder names), not always UTF-8 (CI is Linux).
+    with open(device.shimlog, encoding="utf-8", errors="replace") as f:
+        calls = [c.split(" ", 1)[0] for c in f.read().splitlines()]
     return sum(1 for c in calls if c in COUNTED), calls
 
 
