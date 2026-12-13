@@ -130,16 +130,24 @@ app_special_excludes() {
   done >> "$W/excl"
 }
 
-# Bytes of the files below $W/srcs, without what $W/excl leaves out.
+# Bytes of the files below $W/srcs, without what $W/excl leaves out (the same walk and
+# excludes as the tar), on stdout. Fails, printing nothing, unless every file got a size.
+# Not find -exec {} +: toybox sizes those batches by sysconf(_SC_ARG_MAX), which can be
+# more than the kernel takes, and a batch that can't run is lost without a word (a 19 GB
+# GameHub Lite data folder counted as 6 GB, #90). xargs gets a small, fixed batch size.
 app_src_bytes() {
   walk_args
   set --
   while IFS= read -r a; do set -- "$@" "$a"; done < "$W/walk"
+  ( cd "$R/" && find "$@" -type f -print0 ) > "$W/files0" 2>/dev/null || return 1
+  files=$(tr -cd '\000' < "$W/files0" | wc -c | tr -d ' ')
+  [ "$files" = 0 ] && { echo 0; return 0; }
   case $STAT_KIND in
-    c) ( cd "$R/" && find "$@" -type f -exec stat -c %s {} + ) 2>/dev/null ;;
-    f) ( cd "$R/" && find "$@" -type f -exec stat -f %z {} + ) 2>/dev/null ;;
-    *) ( cd "$R/" && find "$@" -type f -exec wc -c {} + ) 2>/dev/null | awk '$2 != "total" { print $1 }' ;;
-  esac | awk '{ s += $1 } END { printf "%.0f\n", s }'
+    c) ( cd "$R/" && xargs -0 -s 65536 stat -c %s ) ;;
+    f) ( cd "$R/" && xargs -0 -s 65536 stat -f %z ) ;;
+    *) ( cd "$R/" && xargs -0 -s 65536 wc -c ) | awk '$2 != "total" { print $1 }' ;;
+  esac < "$W/files0" > "$W/sizes" 2>/dev/null || return 1
+  awk -v n="$files" '$0 !~ /^[0-9]+$/ { bad = 1 } { s += $1 } END { if (bad || NR != n) exit 1; printf "%.0f\n", s }' "$W/sizes"
 }
 
 # Sets $W/srcs and $W/excl for part $1 (data|ext). -> 1 when nothing exists.
@@ -290,8 +298,14 @@ app_backup_body() {
   abytes=0
   while IFS= read -r a; do abytes=$(app_add "$abytes" "$(app_size "$R$a")"); done < "$W/apks"
   dbytes=0; ebytes=0; has_ext=0
-  if app_part_sources data; then dbytes=$(app_src_bytes); cp "$W/srcs" "$W/srcs.data"; cp "$W/excl" "$W/excl.data"; fi
-  if app_part_sources ext; then ebytes=$(app_src_bytes); has_ext=1; cp "$W/srcs" "$W/srcs.ext"; cp "$W/excl" "$W/excl.ext"; fi
+  if app_part_sources data; then
+    dbytes=$(app_src_bytes) || { app_fail "cannot measure the app's data"; return 1; }
+    cp "$W/srcs" "$W/srcs.data"; cp "$W/excl" "$W/excl.data"
+  fi
+  if app_part_sources ext; then
+    ebytes=$(app_src_bytes) || { app_fail "cannot measure Android/data and obb"; return 1; }
+    has_ext=1; cp "$W/srcs" "$W/srcs.ext"; cp "$W/excl" "$W/excl.ext"
+  fi
   APP_TOTAL=$(app_add "$(app_add "$abytes" "$dbytes")" "$ebytes")
   kb=$(tr_free_kb "$adir")
   if [ -n "$kb" ] && ! awk -v kb="$kb" -v b="$APP_TOTAL" 'BEGIN { exit !(kb >= b / 1024 + 65536) }'; then
