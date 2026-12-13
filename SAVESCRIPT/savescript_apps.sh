@@ -5,7 +5,7 @@
 #   applist            write savescript_apps.txt: the user apps (pm list packages -3)
 #   appbackup request  back up the app named in savescript_app_request.txt
 #                      (savescript_appbackup.sh)
-#   apprestore request put an app backup back (not yet)
+#   apprestore request put an app backup back (savescript_apprestore.sh)
 # list (savescript_ctl.sh) adds one APP line per app backup (app_list_lines).
 #
 # savescript_apps.txt (next to savescript_ctl.sh, a temp file then a rename) is tab
@@ -33,7 +33,8 @@
 # wins:
 #   APP       <package>                     (both)
 #   ID        <backup id>                   (apprestore: which backup to put back)
-#   GAMEFILES <skip|keep>                   (appbackup, optional, default skip: the game
+#   GAMEFILES <skip|keep>                   (appbackup and the backup apprestore takes
+#                                            first, optional, default skip: the game
 #                                            installs inside an app's data, such as Steam
 #                                            libraries and Wine game files in GameHub Lite
 #                                            or GameNative; no effect on other apps)
@@ -187,12 +188,12 @@ cmd_appbackup() {
   app_backup
 }
 
-# The restore ticket fills this in. -> 1 not available yet, 2 bad arguments or request.
+# apprestore -> 0 restored, 1 failed, 2 bad arguments, request or backup id, 3 refused or
+# busy (savescript_apprestore.sh).
 cmd_apprestore() {
   app_args apprestore "$@" || return 2
-  log "apprestore $APP_PKG not available yet"
-  say "apprestore: not available yet in SaveScript $VERSION ($APP_PKG)"
-  return 1
+  need_lib savescript_appbackup.sh apprestore && need_lib savescript_apprestore.sh apprestore || return 1
+  app_restore
 }
 
 app_args() {

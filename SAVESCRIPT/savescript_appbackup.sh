@@ -71,10 +71,13 @@ app.gamenative	ext	files/Steam/steamapps/common	-"
 APPPF=$HERE/savescript_app_progress.txt
 APP_POLL=${SB_APP_POLL:-1}
 
-# Writes the progress line: phase $1, bytes done $2, total $3, message $4.
+# Writes the progress line: phase $1, bytes done $2, total $3, message $4. apprestore
+# (savescript_apprestore.sh) sets APP_CMD and APP_RID (the backup it restores); the backup
+# it takes first (APP_PRE=1) shows as phase prebackup, with this file's phase as the message.
 app_progress() {
-  { printf 'APPPROGRESS\t%s\t%s\tappbackup\t%s\t%s\t%s\t%s\t%s' "$(date +%s)" "$VERSION" "$APP_PKG" \
-      "${APP_BID:--}" "$1" "${2:-0}" "${3:-0}"
+  [ "$APP_PRE" = 1 ] && set -- prebackup "$2" "$3" "$1${4:+: $4}"
+  { printf 'APPPROGRESS\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s' "$(date +%s)" "$VERSION" "${APP_CMD:-appbackup}" \
+      "$APP_PKG" "${APP_RID:-${APP_BID:--}}" "$1" "${2:-0}" "${3:-0}"
     [ -z "$4" ] || printf '\t%s' "$4"
     echo
   } > "$APPPF.tmp" 2>/dev/null && mv -f "$APPPF.tmp" "$APPPF" 2>/dev/null

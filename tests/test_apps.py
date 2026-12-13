@@ -1,4 +1,4 @@
-"""Whole app backups: the app list and requests (#88), appbackup (#90)."""
+"""Whole app backups: the app list and requests (#88), appbackup (#90). apprestore: test_apprestore.py."""
 import os
 import shutil
 import socket
@@ -115,8 +115,8 @@ def test_apprestore_request_needs_a_backup_id(device):
     assert device.run("apprestore", "request").returncode == 2
     assert device.status()["state"] == "apprestore failed: the request names no valid backup id"
     request(device, f"APP\t{ZA}\nID\t2026-12-13_120000\n")
-    assert device.run("apprestore", "request").returncode == 1
-    assert device.status()["state"].startswith("apprestore: not available yet")
+    assert device.run("apprestore", "request").returncode == 2
+    assert device.status()["state"] == f"apprestore failed: no backup 2026-12-13_120000 of {ZA}"
 
 
 def test_app_requests_are_checked(device):
