@@ -80,7 +80,8 @@ cmd_prune() {
   if ! lock_snap; then say "prune: a snapshot or restore is in progress"; return 1; fi
   total=0
   while IFS= read -r e; do
-    valid_id "$e" && [ -d "$R$DEST/$e" ] || continue
+    # _apps holds the app backups (APP_KEEP, savescript_apps.sh), not an emulator.
+    valid_id "$e" && [ "$e" != _apps ] && [ -d "$R$DEST/$e" ] || continue
     prune_emu "$e"
     total=$((total + PRUNED))
   done < "$W/pemus"
