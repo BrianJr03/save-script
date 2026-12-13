@@ -1,8 +1,11 @@
 """Whole app backups: the app list and requests (#88), appbackup (#90)."""
 import os
+import shutil
 import socket
+import subprocess
 import tarfile
 
+from harness import SHELL
 from test_games import VERSION
 
 ZA = "ru.zdevs.zarchiver"
@@ -194,6 +197,12 @@ def members(device, pkg, bid, name):
         return sorted(m.name.rstrip("/") for m in t.getmembers() if not m.isdir())
 
 
+def tar_bytes(device, pkg, bid, name):
+    """The sizes of the regular files the tar holds: what the count must match."""
+    with tarfile.open(device.dev(f"{DEST}/_apps/{pkg}/{bid}/{name}")) as t:
+        return sum(m.size for m in t.getmembers() if m.isfile())
+
+
 def meta(device, pkg, bid):
     text = device.read(device.dev(f"{DEST}/_apps/{pkg}/{bid}/app.meta"))
     return dict(line.split("=", 1) for line in text.splitlines() if not line.startswith("apk=")), \
@@ -228,6 +237,8 @@ def test_appbackup_saves_apks_data_ext_and_permissions(device):
     assert m["splits"] == "base.apk,split_config.arm64_v8a.apk" and m["flags"] == "split"
     assert m["gamefiles"] == "skip" and m["ext"] == "1" and m["ctl"] == VERSION and m["uid"] == str(os.getuid())
     assert m["apk_bytes"] == "730" and m["data_bytes"] == str(len("<map/>db") + 2) and m["ext_bytes"] == "6"
+    assert int(m["data_bytes"]) == tar_bytes(device, ZA, bid, "data.tar.gz")
+    assert int(m["ext_bytes"]) == tar_bytes(device, ZA, bid, "ext.tar.gz")
     assert int(m["bytes"]) > 730
     assert [a[:2] for a in apks] == [["base.apk", "700"], ["split_config.arm64_v8a.apk", "30"]]
     assert all(len(a[2]) in (32, 40) for a in apks)
@@ -273,7 +284,7 @@ def test_gamefiles_skip_leaves_game_installs_out(device):
     assert device.run("appbackup", "request").returncode == 0, device.log()
     [bid] = backups(device, GH)
     assert members(device, GH, bid, "data.tar.gz") == sorted(keep)
-    assert meta(device, GH, bid)[0]["data_bytes"] == str(len(keep))
+    assert meta(device, GH, bid)[0]["data_bytes"] == str(len(keep)) == str(tar_bytes(device, GH, bid, "data.tar.gz"))
 
 
 def test_gamefiles_keep_backs_up_everything(device):
@@ -346,3 +357,49 @@ def test_prune_and_list_skip_the_apps_folder(device):
     assert len([n for n in os.listdir(device.dev(f"{DEST}/_apps")) if n.endswith(".meta")]) == 12
     device.run("list")
     assert device.list_lines() == []
+
+
+def test_size_count_survives_a_command_line_limit(device):
+    """On the Thor, find -exec stat {} + made batches the kernel refused, and their sizes were
+    lost: a 19 GB data folder counted as 6 GB. Here stat refuses a command line over 70000
+    bytes the same way; the count must still match what the tar holds."""
+    real = shutil.which("stat")
+    device.shim("stat", f'n=$(printf "%s " "$@" | wc -c)\n'
+                        f'if [ "$n" -gt 70000 ]; then echo "stat: Argument list too long" >&2; exit 126; fi\n'
+                        f'exec "{real}" "$@"\n')
+    app_device(device, GH, GH_CODE)
+    deep = f"{VC}/users/steamuser/AppData/Roaming/" + "/".join(["a_rather_long_folder_name_for_a_game"] * 3)
+    for i in range(900):
+        device.put(f"{deep}/save_slot_with_a_long_name_{i:04d}.sav", "x" * (i % 7 + 1))
+    request(device, f"APP\t{GH}\n")
+    assert device.run("appbackup", "request").returncode == 0, device.log()
+    [bid] = backups(device, GH)
+    assert int(meta(device, GH, bid)[0]["data_bytes"]) == tar_bytes(device, GH, bid, "data.tar.gz") > 0
+
+
+def test_size_count_fails_when_a_size_is_missing(device):
+    real = shutil.which("stat")
+    device.shim("stat", f'case "$*" in *lost.bin*) exit 1 ;; esac\nexec "{real}" "$@"\n')
+    app_device(device)
+    device.put(f"/data/data/{ZA}/files/a", "a")
+    device.put(f"/data/data/{ZA}/files/lost.bin", "b")
+    request(device, f"APP\t{ZA}\n")
+    assert device.run("appbackup", "request").returncode == 1
+    assert device.status()["state"] == "appbackup failed: cannot measure the app's data"
+    assert backups(device) == []
+
+
+def test_size_count_past_4_gib(device):
+    """Sparse files: 3 x 3 GiB, summed without 32-bit math (mksh's numbers are 32 bits)."""
+    for i in range(3):
+        with open(device.put(f"/data/data/{ZA}/files/big{i}.img", ""), "wb") as f:
+            f.truncate(3 * 2 ** 30)
+    w = device.dev("/data/local/tmp/savescript/work.test")
+    os.makedirs(w)
+    with open(f"{w}/srcs", "w") as f:
+        f.write(f"data/data/{ZA}\n")
+    open(f"{w}/excl", "w").close()
+    script = ('SAVESCRIPT_LIB=1 . ./savescript_ctl.sh; mkdir -p "$R$RUN"; detect_tools; '
+              f'W="{w}"; . ./savescript_appbackup.sh; app_src_bytes')
+    r = subprocess.run([SHELL, "-c", script], cwd=device.here, env=device.env(), capture_output=True, text=True)
+    assert r.stdout.strip() == str(9 * 2 ** 30), r.stderr
