@@ -21,7 +21,9 @@
 # prefix's own Wine user: the key's path after the container (which leaves out
 # users/<Wine user>/) is put under users/<the target's Wine user>/, and users/Public/...
 # stays as it is. Steam userdata/<steam id>/<appid> units (and DroidDeck's
-# steam:userdata/... units) are refused (Steam ids differ per app). The container must
+# steam:userdata/... units) are refused (Steam ids differ per app), and so are DroidDeck's
+# native Linux games (linux:... units, #85: no prefix to copy into; restore puts them
+# back). "linux" is no target container either. The container must
 # exist; folders below it are made. Files are merged: the
 # source's files are written (same names are overwritten), the target's other files are
 # kept, nothing is deleted. Like a restore: the target app is force-stopped and every
@@ -52,7 +54,7 @@
 #   REFUSE     <code> <message>
 #   END        <files> <bytes>                                   (FILE lines and their source bytes)
 # REFUSE codes: bad_args, not_pc, no_snapshot, no_game, unsafe_snapshot, damaged,
-# steam_userdata, no_container, wine_user, unsafe_target, same_place, bad_profile, running,
+# steam_userdata, linux_game, no_container, wine_user, unsafe_target, same_place, bad_profile, running,
 # busy, failed (the copy stopped part way; PRE has the files from before).
 # Times are unix seconds. A profile-like folder name is 8 to 16 hex digits. Names never
 # hold a tab or newline (such a snapshot is refused).
@@ -117,7 +119,7 @@ mv_container_ok() {
   case $1 in
     compatdata/*) n=${1#*/}; case $n in 0|*[!0-9]*) return 1 ;; esac ;;
     containers/*|virtual_containers/*) n=${1#*/} ;;
-    steam) return 1 ;;
+    steam|linux) return 1 ;;
     *) n=$1 ;;
   esac
   case $n in ''|.|..|-*|*[!A-Za-z0-9._-]*) return 1 ;; esac
@@ -187,6 +189,8 @@ mv_prepare() {
   mv_out "$(printf 'DST\t%s\t%s\t%s' "$4" "$5" "$MV_TU")"
   case $3 in steam:*|*:"Program Files"*)
     mv_refuse steam_userdata "Steam userdata can't be copied: each app has its own Steam id"; return ;; esac
+  case $3 in linux:*)
+    mv_refuse linux_game "a native Linux game's save can't be copied into a Windows container; restore puts it back"; return ;; esac
   mv_containers "$MV_DPKG" "$krel"
   if [ "$5" = - ]; then
     [ "$MV_MODE" = plan ] || { mv_refuse bad_args "give a container to copy to"; return; }

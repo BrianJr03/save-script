@@ -103,7 +103,7 @@ separated:
   quote; a game whose key would is left out and logged.
 - `kind` is `save`, `state` (save states, each game's on separate lines with the same key),
   `card` (a memory card file, which holds many games), `shared` (data no one game owns) or
-  `pc` (one save folder of a Windows game in GameHub Lite or GameNative, see
+  `pc` (one save folder of a PC game in GameHub Lite, GameNative or DroidDeck, see
   [PC games](#pc-games)).
   Shared data is one entry per emulator with the key `_shared`; shared states use
   `_shared` too.
@@ -151,6 +151,21 @@ look like `compatdata/4689340:AppData/Roaming/Godot`. Steam's own
 `userdata/<id>/<appid>` folders are listed as `steam:userdata/<id>/<appid>`, only when they
 hold a file. Most of DroidDeck's Steam games are in Steam Cloud already.
 
+DroidDeck's native Linux games (new in 0.1.8) have no prefix: they keep their saves in the
+Linux system's home folder. SaveScript reads these folders there, one game each, only when
+they hold a file:
+
+- `.local/share/<folder>` and `.config/<folder>`
+- `.config/unity3d/<company>` (Unity games, one entry per company, like `LocalLow`)
+
+Steam, DroidDeck's own folders (`droiddeck-...`), the desktop's (`applications`, `icons`,
+`pulse`, `fontconfig`, `dconf`, `gtk-3.0`, ...), graphics and emulator folders (`vulkan`,
+`mesa`, `dxvk`, `vkd3d`, `fex-emu`, `box64`, ...), hidden folders and anything with `cache`
+or `crash` in its name are never read; the full list is `SBR_LINUX_DENY` in
+`savescript_resolve.sh`. Keys look like `linux:.local/share/AntivirusSurvivors`. A game
+with folders in both places is two entries with the same name. A Linux game's save can't
+be copied to another container, only restored.
+
 A PC game's name is its folder's name unless SaveScript finds a better one, from the app's
 own files only (no network):
 
@@ -165,7 +180,11 @@ own files only (no network):
 - `RenPy/<game>-<number>`, `Godot/app_userdata/<game>`, `LocalLow/<company>/<game>`,
   `PlatinumGames/<game>` and `Respawn/<game>` are named after the game when it is the only
   folder there (and, for the last three, its name isn't a generic one like `Saves` or
-  `Data`). `com.mcleodgaming.ssf2` is Super Smash Flash 2.
+  `Data`). `com.mcleodgaming.ssf2` is Super Smash Flash 2. Unity's
+  `.config/unity3d/<company>/<game>` on Linux is named the same way.
+- A DroidDeck Linux game gets its Steam name when a game in DroidDeck's Steam library has
+  the same install folder or name, in letters and digits and any case, or else when only
+  one starts with it (`AntivirusSurvivors` is "Antivirus Survivors 2003 Professional").
 
 A name that differs from the folder's own name is a real name. Names are cleaned (control
 characters and tabs become spaces) and cut to 100 bytes.
@@ -252,7 +271,7 @@ were added after the snapshot, and games the snapshot doesn't have, are left alo
    save, each restored game's `.work` folder is replaced by a copy of the restored save
    (`work <emu> refreshed <n> .work folders`). The old one is in the pre-restore snapshot.
 
-PC games (GameHub Lite, GameNative) differ in these ways:
+PC games (GameHub Lite, GameNative, DroidDeck) differ in these ways:
 
 - Each file must be in one of the save folders a backup takes (see [PC games](#pc-games)),
   worked out from its path, so a game's save goes back into its own container even when
@@ -262,7 +281,7 @@ PC games (GameHub Lite, GameNative) differ in these ways:
   restores.
 - A container is never made. If one in the snapshot is gone, the restore fails before
   anything changes: `restore failed: the container of <key> is gone (<container>), nothing
-  changed`.
+  changed`. A DroidDeck Linux game's container is the Linux system's home folder (`linux`).
 - Wine, box64 and the game run as the app's user under other names. After the force-stop,
   every process of that user must end too, or nothing changes:
   `restore failed: <package> did not stop (still running: wineserver, ...), nothing
@@ -291,7 +310,8 @@ source is the snapshot, never the live files, and it stays as it is.
   Wine user (`steamuser` in GameHub Lite and DroidDeck, `xuser` in GameNative). A DroidDeck
   container is `compatdata/<id>`. `users/Public/...` stays
   as it is. If the container has more than one Wine user, nothing changes.
-- Steam's `userdata` folders can't be copied (each app has its own Steam id).
+- Steam's `userdata` folders can't be copied (each app has its own Steam id), and neither
+  can DroidDeck's native Linux games (`linux:...`, refused as `linux_game`): restore them.
 - The container must exist; SaveScript never makes one. Folders below it are made.
 - Files are merged: the save's files are written (a file with the same name is
   overwritten) and the target's other files are kept. Nothing is deleted.

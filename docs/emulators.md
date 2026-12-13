@@ -27,7 +27,7 @@ States are only backed up when `STATES=1`.
 Default `ENABLED` list:
 
 ```
-ENABLED=retroarch,ppsspp,ppssppduo,ppsspp_free,dolphin,duckstation,aethersx2,azahar,azaharplus,melonds,eden,eden_nightly,peanuts,bananative,gamehub_lite,gamenative
+ENABLED=retroarch,ppsspp,ppssppduo,ppsspp_free,dolphin,duckstation,aethersx2,azahar,azaharplus,melonds,eden,eden_nightly,peanuts,bananative,gamehub_lite,gamenative,droiddeck
 ```
 
 ## Defaults
@@ -50,6 +50,7 @@ ENABLED=retroarch,ppsspp,ppssppduo,ppsspp_free,dolphin,duckstation,aethersx2,aza
 | peanuts | dev.nxnative.android.peanuts | `.../files/saves` | none | Fixed path (`@nxnative_saves`). Peanuts Native runs Switch games recompiled for Android. A game runs in a second process, `dev.nxnative.android.peanuts:game`, while the app's own process waits in the background; the watcher counts both. One folder per game's title id, plus `<title id>_device` and the `.work` copies the app writes into and swaps in on a commit; the `.lock` files beside them are left out. The games (`.nup` files in `ROMs/switch`), the app's `packs` and other folders aren't saves and are never backed up. | Verified: folders, launch logs and processes on a Thor |
 | gamehub_lite | gamehub.lite | save folders in each Wine prefix (see [PC games](#pc-games)) | none | `@wine_saves`: every `files/usr/home/containers/<n>/drive_c` and `files/usr/home/virtual_containers/<id>/drive_c`. `components/` holds templates and is never read. | Verified: folders on a Thor (GameHub Lite 5.1.4) |
 | gamenative | app.gamenative | save folders in each Wine prefix (see [PC games](#pc-games)) | none | `@wine_saves`: every `files/imagefs_shared/home/<home>/.wine/drive_c` (`xuser-STEAM_<appid>`, `xuser-CUSTOM_GAME_<n>`). `files/imagefs/home` links there and isn't followed; `proton/*/base_prefix` and `components/` are templates and never read. | Verified: folders on a Thor (GameNative 1.4.0) |
+| droiddeck | com.droiddeck.launcher | save folders in each Proton prefix and in the Linux home (see [PC games](#pc-games)) | none | `@wine_saves`: every `files/linuxfs/root/.local/share/Steam/steamapps/compatdata/<id>/pfx/drive_c` but `0` (internal Steam library only), Steam's `userdata/<id>/<appid>` with files, and native Linux games' folders in `files/linuxfs/root`. | Verified: folders on a Thor (DroidDeck 0.7.1) |
 | bananative | dev.bananative.android | `.../files/saves` | none | Same as peanuts, for Banana Native's Switch 2 games (`.nup` files in `ROMs/switch2`), with its game in `dev.bananative.android:game`. | Verified: folders, launch logs and processes on a Thor; the `:game` process from its manifest |
 
 `...` is `/data/media/0/Android/data/<package>`.
@@ -74,6 +75,7 @@ emulators are listed as one `_shared` entry per folder.
 | NetherSX2, DuckStation | card file name (`Mcd001.ps2`), kind `card`; states by serial (`SCUS-97330`) | | | |
 | Eden and other Switch emulators | title id (`01006A800016E000`) | the title's folder for every user | Peanuts Native's or Banana Native's `packs/<title id>/pack.tsv`, then Peanuts' `ctl/library.json`, then a game file named `... [<title id>]...` in the game folders from Eden's `config/config.ini` (an update's `...800` id names its `...000` base game; folders outside internal storage and SD cards are skipped). Eden's own game list is private to the app and isn't read | the rest of `nand/user/save` |
 | GameHub Lite, GameNative (kind `pc`) | `<container>:<folder in drive_c>` without `users/<Wine user>/` (`virtual_containers/7281:AppData/Roaming/Balatro`, `xuser-STEAM_2379780:Program Files (x86)/Steam/userdata/352814189/2379780`) | one save folder | the game's Steam name for app id folders (acf, Goldberg `configs.app.ini`, GameNative's game drive), the game folder in `RenPy`, `Godot/app_userdata`, `LocalLow/<company>`, `PlatinumGames` and `Respawn`, Super Smash Flash 2 for `com.mcleodgaming.ssf2`; otherwise the folder's name | none |
+| DroidDeck (kind `pc`) | as above with `compatdata/<id>` containers (`compatdata/4689340:AppData/Roaming/Godot`), `steam:userdata/<id>/<appid>`, and `linux:<folder in the Linux home>` for native Linux games (`linux:.local/share/AntivirusSurvivors`) | one save folder | as above (a Steam game's appmanifest names every folder of its prefix); a Linux game's folder (or its Godot or Unity game) matched to an appmanifest's `installdir` or `name` | none |
 | Peanuts Native, Banana Native | title id (`0100152000022000`, `0400C3F00006E000`) | `<title id>`, `<title id>_device` and their `.work` copies | the same Switch name lookup as Eden | anything else in `saves` (the `.lock` files are left out) |
 
 ## PC games
@@ -98,6 +100,15 @@ anywhere: a prefix's `dosdevices/z:` points at the whole device. A container who
 `:` is skipped, and a folder whose name has a tab or newline is logged as an error and
 skipped. `PC_MAX_MB` and `PC_STEAM_CLOUD` (README, "PC games") decide which chosen units a
 backup takes.
+
+DroidDeck's Proton prefixes (`compatdata/<id>/pfx/drive_c`, Wine user `steamuser`) use the
+same table. Its native Linux games have no prefix; in its Linux home (`files/linuxfs/root`)
+only these folders are listed, when they hold a file:
+
+| Folder | Left out |
+|---|---|
+| `.local/share/<X>`, `.config/<X>` | `SBR_LINUX_DENY` in `savescript_resolve.sh` (`applications`, `icons`, `vulkan`, `pulse`, `fontconfig`, `dconf`, `gtk-*`, `mesa`, `dxvk`, `vkd3d`, `fex-emu`, `box64`, ...), Steam's own (`Steam`, its root, `steam-runtime`, `steamtinkerlaunch`, ...), names starting with `droiddeck` or `.` |
+| `.config/unity3d/<company>` | files directly in `unity3d` |
 
 A restore uses the same table, on each file's path in the snapshot (`sbr_wine_unit_of`), to
 find the save folder it goes back to: the file's own container, never another one. A

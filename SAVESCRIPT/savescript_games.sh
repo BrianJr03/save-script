@@ -209,9 +209,16 @@ games_name() {
 #      d. the name of the container's one other unit (Balatro next to its GSE
 #         Saves/2379780), by rules 2 to 4 or its folder's name.
 #   2. RenPy/<game>-<digits> and Godot/app_userdata/<game>, when there is one game.
-#   3. LocalLow/<company>/<game>, PlatinumGames/<game> and Respawn/<game>, when there is
+#   3. LocalLow/<company>/<game> (Linux: .config/unity3d/<company>/<game>),
+#      PlatinumGames/<game> and Respawn/<game>, when there is
 #      one folder in it and its name isn't generic (Saves, Data, Config, ...).
 #   4. A short list: com.mcleodgaming.ssf2 is Super Smash Flash 2.
+#   5. A DroidDeck native Linux game (linux:<path>, #85) has no app id: the name from rules
+#      2 to 4 or its folder's name is looked up in DroidDeck's Steam library, and the
+#      game whose appmanifest "installdir" or "name" matches it (letters and digits only,
+#      in any case) gives its Steam name: one that is the same, or else the only one that
+#      starts with it (at least 6 of them: AntivirusSurvivors is "Antivirus Survivors
+#      2003 Professional").
 # Names are data from the apps' files: control characters become spaces, they are
 # trimmed and cut to 100 bytes, and never used as a path. Files are only read when they
 # are plain files, and nothing is read through a link.
@@ -227,11 +234,12 @@ else
   games_lower_v() { glv=$(printf '%s' "$1" | tr 'A-Z' 'a-z'); }
 fi
 
-# The Steam names of PC emulator $PKG's units in $W/gu (rules 1a and 1b) -> $W/steamnames,
-# lines "<file>\t<app id>\t<name>": each appmanifest_<id>.acf's "name" in the app's
-# Steam libraries and in each unit's prefix, and each "<id>=./steamapps/common/<folder>"
-# of a prefix's configs.app.ini. One awk for all of them; only the first 64 KB of each
-# file is read, as before.
+# The Steam names of PC emulator $PKG's units in $W/gu (rules 1a, 1b and 5) ->
+# $W/steamnames, lines "<file>\t<app id>\t<name>\t<installdir or nothing>": each
+# appmanifest_<id>.acf's first "name" (and "installdir") in the app's Steam libraries and
+# in each unit's prefix, and each "<id>=./steamapps/common/<folder>" of a prefix's
+# configs.app.ini. One awk for all of them; only the first 64 KB of each file is read,
+# as before.
 games_steam_table() {
   : > "$W/steamnames"
   awk -F '\t' '{ p = $5; if (sub(/\/drive_c\/.*/, "", p) && !s[p]++) print p }' "$W/gu" > "$W/gprefixes"
@@ -248,16 +256,22 @@ games_steam_table() {
     done
   done < "$W/gprefixes"
   [ $# -gt 0 ] || return 0
-  awk 'FNR == 1 { n = 0; done = 0; f = FILENAME; ini = (f ~ /\/configs\.app\.ini$/)
+  awk 'function flush() { if (nm != "") print f "\t" id "\t" nm "\t" dir; nm = ""; dir = "" }
+    FNR == 1 { flush(); n = 0; done = 0; f = FILENAME; ini = (f ~ /\/configs\.app\.ini$/)
       id = f; sub(/.*\/appmanifest_/, "", id); sub(/\.acf$/, "", id) }
     { n += length($0) + 1; if (n > 65536 || done) next; l = $0; sub(/\r$/, "", l) }
-    !ini && l ~ /^[[:space:]]*"name"[[:space:]]*"/ {
-      v = l; sub(/^[[:space:]]*"name"[[:space:]]*"/, "", v); i = index(v, "\""); if (!i) next
-      v = substr(v, 1, i - 1); gsub(/\t/, " ", v); if (v != "") print f "\t" id "\t" v; done = 1; next }
+    !ini && l ~ /^[[:space:]]*"(name|installdir)"[[:space:]]*"/ {
+      k = l; sub(/^[[:space:]]*"/, "", k); sub(/".*/, "", k)
+      v = l; sub(/^[[:space:]]*"[a-z]*"[[:space:]]*"/, "", v); i = index(v, "\""); if (!i) next
+      v = substr(v, 1, i - 1); gsub(/\t/, " ", v)
+      if (k == "name") { if (nm != "") next; if (v == "") { done = 1; next } nm = v } else if (dir == "") dir = v
+      if (nm != "" && dir != "") done = 1
+      next }
     ini && l ~ /^[[:space:]]*[0-9]+[[:space:]]*=[[:space:]]*\.\/steamapps\/common\/[^\/]+\/*$/ {
       a = l; sub(/^[[:space:]]*/, "", a); sub(/[[:space:]]*=.*/, "", a)
       v = l; sub(/.*\.\/steamapps\/common\//, "", v); sub(/\/*$/, "", v); gsub(/\t/, " ", v)
-      if (!s[f, a]++) print f "\t" a "\t" v }' "$@" > "$W/steamnames" 2>/dev/null
+      if (!s[f, a]++) print f "\t" a "\t" v }
+    END { flush() }' "$@" > "$W/steamnames" 2>/dev/null
   return 0
 }
 
@@ -265,7 +279,7 @@ games_steam_table() {
 games_steam_find() {
   gsn=
   [ -s "$W/steamnames" ] || return 1
-  while IFS="$TAB" read -r gtf gta gtn; do
+  while IFS="$TAB" read -r gtf gta gtn gti; do
     [ "$gtf" = "$1" ] && [ "$gta" = "$2" ] && { gsn=$gtn; return 0; }
   done < "$W/steamnames"
   return 1
@@ -289,9 +303,28 @@ games_pc_name() {
       fi
     fi
     [ -n "$gpn" ] || gpn=$(games_pc_engine "$gpr" "$R$gpp")
+    if [ "$gpc" = linux ]; then
+      gsn=$(games_linux_name "${gpn:-${gpr##*/}}")
+      [ -z "$gsn" ] || gpn=$gsn
+    fi
   fi
   gpn=$(games_clean_name "$gpn")
   if [ -n "$gpn" ]; then printf '%s\n' "$gpn"; else printf '%s\n' "${gpr##*/}"; fi
+}
+
+# Rule 5: the Steam name in DroidDeck's library ($W/steamnames) of the native Linux game
+# named or kept in folder $1, or nothing.
+games_linux_name() {
+  [ -s "$W/steamnames" ] || return 0
+  awk -F '\t' -v d="$1" -v lib="$R/data/data/$PKG/files/linuxfs/root/.local/share/Steam/steamapps/" '
+    function key(s) { s = tolower(s); gsub(/[^a-z0-9]/, "", s); return s }
+    BEGIN { k = key(d) }
+    k != "" && index($1, lib) == 1 && index(substr($1, length(lib) + 1), "/") == 0 {
+      a = key($3); b = key($4)
+      if (a == k || b == k) { if (same == "") same = $3; next }
+      if (length(k) >= 6 && (index(a, k) == 1 || index(b, k) == 1) && !seen[$2]++) { starts = $3; n++ }
+    }
+    END { if (same != "") print same; else if (n == 1) print starts }' "$W/steamnames" 2>/dev/null
 }
 
 # The Steam app id a unit is named by ($1 container, $2 path in drive_c) -> gai, or empty.
@@ -380,8 +413,9 @@ games_pc_engine() {
       case $gen in *-[0-9]*) gen=${gen%-*} ;; esac
       printf '%s\n' "$gen" ;;
     */godot) [ -d "$2/app_userdata" ] && [ ! -L "$2/app_userdata" ] && games_one_dir "$2/app_userdata" ;;
-    appdata/locallow/*|*/platinumgames|*/respawn)
-      # Unity keeps LocalLow/<company>/<game>; a lone folder with a generic name is
+    appdata/locallow/*|.config/unity3d/*|*/platinumgames|*/respawn)
+      # Unity keeps LocalLow/<company>/<game> (.config/unity3d/<company>/<game> on
+      # Linux); a lone folder with a generic name is
       # part of the game, not its name.
       gen=$(games_one_dir "$2")
       games_lower_v "$gen"
