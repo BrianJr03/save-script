@@ -238,8 +238,10 @@ app_list_lines() {
   done
 }
 
-# Keeps the newest APP_KEEP (at least 1) backups of package $1 and deletes the others.
-# Leftover <id>.part folders (a backup that was stopped) go too. -> PRUNED
+# Keeps the newest APP_KEEP (at least 1) backups of package $1 and deletes the others,
+# except the ids given after it (apprestore spares the backup it restored from and the one
+# it took first, so up to APP_KEEP+2 can stay). Leftover <id>.part folders (a backup that
+# was stopped) go too. -> PRUNED
 app_prune() {
   PRUNED=0
   ak=$APP_KEEP; [ "$ak" -ge 1 ] 2>/dev/null || ak=1
@@ -248,9 +250,11 @@ app_prune() {
   done
   app_ids "$1" > "$W/apids"
   n=$(wc -l < "$W/apids" | tr -d ' ')
+  ap_pkg=$1; shift
   head -n "$(( n > ak ? n - ak : 0 ))" "$W/apids" | while IFS= read -r id; do
-    app_id_ok "$id" && rm -rf "$R$DEST/_apps/$1/$id"
-  done
-  PRUNED=$(( n > ak ? n - ak : 0 ))
-  [ $PRUNED = 0 ] || log "prune _apps/$1 removed=$PRUNED"
+    case " $* " in *" $id "*) continue ;; esac
+    app_id_ok "$id" && rm -rf "$R$DEST/_apps/$ap_pkg/$id" && echo "$id"
+  done > "$W/apdel"
+  PRUNED=$(wc -l < "$W/apdel" | tr -d ' ')
+  [ $PRUNED = 0 ] || log "prune _apps/$ap_pkg removed=$PRUNED"
 }

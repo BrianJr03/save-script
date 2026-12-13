@@ -482,7 +482,9 @@ merged). In order:
    check the result again.
 4. **Back up first.** If the app is installed, it is backed up like `appbackup` would (with
    the request's `GAMEFILES`), so you can go back with that backup. A restore never deletes
-   a backup; `APP_KEEP` applies again at the next `appbackup`.
+   a backup until it has worked; then `APP_KEEP` is applied to the app's backups, but the
+   backup it restored from and the one it just took are always kept, so for a while there
+   can be one or two more than `APP_KEEP`.
 5. **Install** the backup's APKs with `pm install -r -d` (split APKs in one session), with
    the app that installed it originally when that app is still on the device. The backup's
    version goes in even when it is older, if Android allows it: Android may refuse to
@@ -504,6 +506,9 @@ merged). In order:
 - **Sign in again.** Apps that keep their sign-in in Android's Keystore (many banking,
   messaging and Google sign-ins) can't use it after a reinstall: the keys stay with the old
   install. The app's other data comes back, but you may have to sign in again.
+- **Storage size in Settings** may be wrong for the app after a restore: Android counts an
+  app's `Android/data` and `obb` by a quota id that a restore can't set. It doesn't affect
+  the app.
 - **Your private data** goes back from shared storage, so restore only backups you made and
   kept safe.
 - While it runs, `savescript_app_progress.txt` has the same line as for `appbackup`, with

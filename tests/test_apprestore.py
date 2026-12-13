@@ -361,3 +361,24 @@ def test_restore_needs_free_space_and_reports_permissions(device):
     assert restore(device, bid).returncode == 0, device.log()
     assert device.status()["state"].endswith("; 1 permissions could not be granted again")
     assert "could not grant com.example.custom_perm.X" in device.log()
+
+
+def test_restore_prunes_but_keeps_its_source_and_the_backup_before_it(device):
+    bid = backed_up(device)
+    device.conf(open(os.path.join(device.here, "savescript.conf")).read() + "APP_KEEP=1\n")
+    newer = "2099-01-01_000000"
+    device.put(f"{DEST}/_apps/{ZA}/{newer}/app.meta", f"id={newer}\ntime=1\n")
+    uid_map(device, f"/data/data/{ZA}", os.getuid())
+    on_install(device, uid=os.getuid())
+    # A failed restore deletes nothing.
+    with open(os.path.join(device.tmp, "pm_fail"), "w") as f:
+        f.write("Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]\n")
+    assert restore(device, bid).returncode == 1
+    assert len(backups(device)) == 3
+    os.remove(os.path.join(device.tmp, "pm_fail"))
+    assert restore(device, bid).returncode == 0, device.log()
+    pre = device.status()["state"].split("pre-restore backup ")[1].rstrip(")")
+    # APP_KEEP=1 keeps the newest (2099); the source and this restore's backup are spared;
+    # the backup the failed restore took is pruned.
+    assert backups(device) == sorted([bid, pre, newer])
+    assert f"prune _apps/{ZA} removed=1" in device.log()

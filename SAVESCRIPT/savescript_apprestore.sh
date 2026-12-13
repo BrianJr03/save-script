@@ -37,7 +37,9 @@
 #   8 perms     pm grant for each line of perms.txt (failures are logged, not fatal)
 #   9 finish    with a GAMEFILES skip backup, the game installs it left out (APPEXCL) are
 #               moved over from the old folders, then the old folders are deleted
-# A restore never deletes a backup: APP_KEEP is applied by the next appbackup.
+# After a restore that worked, APP_KEEP is applied to the app's backups, sparing the one
+# restored from and the one taken first (so up to APP_KEEP+2 can stay until the next
+# appbackup). A failed restore deletes no backup.
 #
 # Leftovers of a stopped restore (a reboot) are cleaned at the next one: .unpack- and
 # .restore- folders are deleted; an .old- folder goes back in place when the live one is
@@ -563,6 +565,7 @@ EOF
     [ "$had" = 1 ] && [ "$APR_KEEP_OLD" = 0 ] && rm -rf "$(apr_side "$p" old)"
   done < "$W/ar/swapped"
   apr_clean
+  if [ "$APR_PRE" = none ]; then app_prune "$APP_PKG" "$APP_ID"; else app_prune "$APP_PKG" "$APP_ID" "$APR_PRE"; fi
   extra=
   [ "$APR_PERMS_BAD" = 0 ] || extra="; $APR_PERMS_BAD permissions could not be granted again"
   [ "$APR_CARRIED" = 0 ] || extra="$extra; kept $APR_CARRIED installed game folders"
