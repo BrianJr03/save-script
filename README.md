@@ -64,7 +64,7 @@ lines of the log.
 | Command | What it does |
 |---|---|
 | `now [emu\|all] [reason]` | Snapshot the chosen games of the enabled emulators (or of one; see [Choosing games](#choosing-games)). Skips an emulator whose files did not change (a file with the same content counts as unchanged, even if its modified time differs; on a device without `md5sum` and `sha1sum`, a new size or modified time counts as a change, and the log says so once). If files change while they are being copied, it waits `SETTLE` seconds and tries once more, then keeps the previous snapshot. |
-| `list [emu]` | Write `savescript_list.txt`, one line per snapshot: `SNAP <emu> <id> <unix-time> <bytes> <files> <emu-version> <has-states 0\|1>` |
+| `list [emu]` | Write `savescript_list.txt`, one line per snapshot: `SNAP <emu> <id> <unix-time> <bytes> <files> <emu-version> <has-states 0\|1>`. Without `emu`, also one line per app backup: `APP <package> <id> <unix-time> <bytes> <version> <flags>` (`version` is the app's version name with spaces as `_`; `flags` is `-` or `split`/`debuggable`, comma separated) |
 | `report` | Write `savescript_report.txt` |
 | `games [emu\|all]` | Write `savescript_games.txt`, the games each emulator has saves for. See [Games list](#games-list). |
 | `restore <emu> <id>` | Put a snapshot back. See [Restore](#restore). |
@@ -72,7 +72,8 @@ lines of the log.
 | `export <emu> <id>` | Write one snapshot to a file you can move to another device. See [Move saves to another device](#move-saves-to-another-device). |
 | `import <file> [plan] [as=<emu>] [profile=<id>]` | Add an exported snapshot to this device's backups. It never restores by itself. See [Move saves to another device](#move-saves-to-another-device). |
 | `applist` | Write `savescript_apps.txt`, the apps you installed. See [App backups](#app-backups). |
-| `appbackup request` / `apprestore request` | Back up or restore the app named in `savescript_app_request.txt`. Not available yet. See [App backups](#app-backups). |
+| `appbackup request` | Back up the app named in `savescript_app_request.txt`. See [App backups](#app-backups). |
+| `apprestore request` | Restore an app backup. Not available yet. |
 | `prune [emu\|all]` | Delete old snapshots by the retention rules below. `now` also prunes an emulator after each new snapshot. |
 | `start` | Start the watcher. See [Watcher](#watcher). |
 | `stop` | Stop the watcher |
@@ -357,11 +358,14 @@ next to the script. The log lines are `export <emu> <id> file=<name> bytes=<n>` 
 
 ## App backups
 
-Whole app backups (the app, its data, `Android/data` and `obb`) are on the way. This
-version has the app list and the request file; backing up and restoring come in a later
-release. Backups will go to `DEST/_apps/<package>/` and hold the app's private data, so
-keep them somewhere safe. `APP_KEEP` (default 3) is how many backups are kept per app:
-older ones are deleted after each new one, and the newest is never deleted.
+SaveScript can back up a whole app you installed: its APK files, its private data, its
+`Android/data` and `obb` folders and the permissions you granted it. Restoring comes in a
+later release.
+
+**Your private data is in these backups.** Sign-ins, messages, keys and anything else the
+app keeps for itself end up in `DEST/_apps` on shared storage, where any app with storage
+access can read them. Back up only apps you're fine with that for, and keep the folder
+somewhere safe.
 
 `sh savescript_ctl.sh applist` writes `savescript_apps.txt` (a temp file, then a rename),
 one tab separated record per line:
@@ -395,9 +399,49 @@ GAMEFILES <skip|keep>          (appbackup, optional, default skip)
 inside an app's own data, such as Steam libraries and Wine game files in GameHub Lite or
 GameNative: they are left out unless it is `keep`. It has no effect on other apps.
 
-For now both check the request, then write `<command>: not available yet in SaveScript
-<version> (<package>)` to the status file and exit 1. A bad request ends with
-`<command> failed: <reason>` and exit 2.
+A bad request ends with `<command> failed: <reason>` and exit 2. `apprestore` then writes
+`apprestore: not available yet in SaveScript <version> (<package>)` and exits 1.
+
+### Back up an app
+
+`appbackup request` closes the app (and every process of its user, as before a restore),
+then writes `DEST/_apps/<package>/<id>/` (id `YYYY-MM-DD_HHMMSS`):
+
+| File | What's in it |
+|---|---|
+| `apk/` | the app's APK files: `base.apk` and every split |
+| `data.tar.gz` | the app's private data (`/data/data/<package>` and `/data/user_de/0/<package>`) |
+| `ext.tar.gz` | `Android/data/<package>` and `Android/obb/<package>`, when the app has them |
+| `perms.txt` | the runtime permissions you granted: `<permission>` tab `<flags>` |
+| `app.meta` | `KEY=value` lines: version code and name, installer, user id, signature, APK names, sizes, `GAMEFILES` choice and more (the full list is at the top of `savescript_appbackup.sh`); one `apk=<name>` tab `<bytes>` tab `<hash>` line per APK |
+
+- Always left out: `cache`, `code_cache` and `lib` in the data folders, and sockets and
+  fifos. Links are saved as links. Owners and modes are kept in the archives, so they
+  survive storage that can't hold them (an exFAT SD card).
+- `GAMEFILES skip` (the default) also leaves out the games installed inside GameHub Lite
+  and GameNative: Steam game installs, games in a Wine prefix's `Program Files`, and
+  GameNative's Linux runtime and Proton files. Saves, settings, Steam's `userdata`, each
+  prefix's `users`, `ProgramData` and `windows` folders and Wine's own `Program Files`
+  folders are kept. The full list is `APPEXCL` at the top of `savescript_appbackup.sh`.
+  `GAMEFILES keep` backs up everything.
+- Refused: ThorSM itself, system apps, apps that aren't installed and apps that share
+  their user id with other apps (`shared_uid` in the app list).
+- Before it writes anything, it checks that `DEST` has room for everything it will read
+  plus 64 MB. It writes `<id>.part` first and renames it when everything is there, so a
+  backup that fails or is stopped never looks finished. The next backup of that app
+  deletes a leftover `.part`.
+- While it runs, `savescript_app_progress.txt` next to the script has one tab separated
+  line: `APPPROGRESS <unix-time> <version> appbackup <package> <id> <phase> <bytes-done>
+  <bytes-total> [<message>]`, phase `stop`, `apk`, `data`, `ext`, `finish`, then `done`
+  or `failed` (the message says why). Bytes are the files read, before compression.
+- `APP_KEEP` (default 3) is how many backups are kept per app: older ones are deleted
+  after each new one. `prune` doesn't touch `_apps`.
+- When it's done, it writes `appbackup: <package> backed up (<id>, <bytes> bytes)` to the
+  status file and exits 0. When it fails, it writes `appbackup failed: <reason>` and exits
+  1. When it refuses the app, or a snapshot, restore or other backup is running, it writes
+  the same failed line and exits 3.
+- The log line is `appbackup <package> id=<id> bytes=<on disk> read=<bytes read>
+  gamefiles=<skip|keep> ext=<0|1>`.
 
 ## Watcher
 

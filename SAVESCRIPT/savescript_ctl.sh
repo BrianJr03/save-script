@@ -5,7 +5,8 @@
 #   now [emu|all] [reason]
 #                      snapshot the enabled emulators (or one) if their saves changed;
 #                      reason is manual (default), close or interval (the watcher's)
-#   list [emu]         write savescript_list.txt: one SNAP line per snapshot
+#   list [emu]         write savescript_list.txt: one SNAP line per snapshot (and, without
+#                      emu, one APP line per app backup: app_list_lines in savescript_apps.sh)
 #   report             write savescript_report.txt: config, tools, paths, last log lines
 #   games [emu|all]    write savescript_games.txt: each emulator's games (savescript_games.sh);
 #                      games <emu> refreshes one and keeps the others
@@ -705,11 +706,12 @@ cmd_list() {
   if [ -n "$1" ]; then echo "$1" > "$W/dirs"; else ls "$R$DEST" 2>/dev/null | LC_ALL=C sort > "$W/dirs"; fi
   : > "$W/list"
   while IFS= read -r e; do
-    valid_id "$e" && [ -d "$R$DEST/$e" ] || continue
+    valid_id "$e" && [ "$e" != _apps ] && [ -d "$R$DEST/$e" ] || continue
     list_emu "$e" >> "$W/list"
   done < "$W/dirs"
+  [ -z "$1" ] && [ -r "$CODE/savescript_apps.sh" ] && . "$CODE/savescript_apps.sh" && app_list_lines >> "$W/list"
   if ! cat "$W/list" > "$LISTF" 2>/dev/null; then say "list failed: cannot write $LISTF"; return 1; fi
-  say "list written to $LISTF (snapshots: $(wc -l < "$W/list" | tr -d ' '))"
+  say "list written to $LISTF (snapshots: $(grep -c '^SNAP ' "$W/list"))"
 }
 
 cmd_report() {
@@ -841,7 +843,9 @@ main() {
     export|import)
       detect_tools; need_restore_lib "$1" && need_lib savescript_games.sh "$1" && GAMES_LOADED=1 &&
         need_lib savescript_transfer.sh "$1" && c=$1 && shift && "cmd_$c" "$@" ;;
-    applist|appbackup|apprestore) detect_tools; need_lib savescript_apps.sh "$1" && c=$1 && shift && "cmd_$c" "$@" ;;
+    applist|appbackup|apprestore)
+      detect_tools; need_restore_lib "$1" && need_lib savescript_transfer.sh "$1" &&
+        need_lib savescript_apps.sh "$1" && c=$1 && shift && "cmd_$c" "$@" ;;
     prune) need_restore_lib prune && cmd_prune "$2" ;;
     now) detect_tools; cmd_now "$2" "$3" ;;
     start|stop|uninstall) detect_tools; need_service_lib "$1" && "cmd_$1" ;;

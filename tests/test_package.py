@@ -47,7 +47,7 @@ def test_ci_zip_check_lists_every_script():
     ci = open(os.path.join(os.path.dirname(PACKAGE), ".github", "workflows", "ci.yml")).read()
     for f in ("savescript_ctl.sh", "savescript_resolve.sh", "savescript_restore.sh",
               "savescript_service.sh", "savescript_watch.sh", "savescript_games.sh", "savescript_move.sh",
-              "savescript_transfer.sh", "savescript_apps.sh"):
+              "savescript_transfer.sh", "savescript_apps.sh", "savescript_appbackup.sh"):
         assert f in ci, f
 
 
@@ -86,3 +86,6 @@ def test_apps_lib_ships_in_the_package():
     text = open(os.path.join(PACKAGE, "savescript_apps.sh"), newline="").read()
     assert "\r" not in text
     assert "cmd_applist()" in text and "cmd_appbackup()" in text and "cmd_apprestore()" in text
+    text = open(os.path.join(PACKAGE, "savescript_appbackup.sh"), newline="").read()
+    assert "\r" not in text
+    assert "app_backup()" in text and "APPEXCL=" in text

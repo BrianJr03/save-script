@@ -3,8 +3,10 @@
 # (detect_tools), the log and the status file. POSIX sh (dash, mksh, toybox).
 #
 #   applist            write savescript_apps.txt: the user apps (pm list packages -3)
-#   appbackup request  back up the app named in savescript_app_request.txt (not yet)
+#   appbackup request  back up the app named in savescript_app_request.txt
+#                      (savescript_appbackup.sh)
 #   apprestore request put an app backup back (not yet)
+# list (savescript_ctl.sh) adds one APP line per app backup (app_list_lines).
 #
 # savescript_apps.txt (next to savescript_ctl.sh, a temp file then a rename) is tab
 # separated, one record per line:
@@ -38,8 +40,8 @@
 # Android/data and obb are always backed up.
 # It sits on shared storage, so it is checked like any argument.
 #
-# App backups go to $DEST/_apps/<package>/; APP_KEEP (default 3) is how many are kept per
-# app.
+# App backups go to $DEST/_apps/<package>/<id>/ (layout at the top of
+# savescript_appbackup.sh); APP_KEEP (default 3) is how many are kept per app.
 
 APPSF=$HERE/savescript_apps.txt
 APP_REQ=$HERE/savescript_app_request.txt
@@ -57,11 +59,11 @@ app_is_thorsm() {
   return 1
 }
 
-# The fields of package $1 from its dumpsys block, tab separated: uid, versionCode,
-# versionName, installer, codePath ("-" when empty), then shared user, split and
-# debuggable (0|1).
+# The fields of package $1 from its dumpsys block (from dumpsys, or from file $2 that
+# holds its output), tab separated: uid, versionCode, versionName, installer, codePath
+# ("-" when empty), then shared user, split and debuggable (0|1).
 app_fields() {
-  dumpsys package "$1" 2>/dev/null | tr -d '\r' | awk -v p="$1" '
+  { if [ -n "$2" ]; then cat "$2"; else dumpsys package "$1" 2>/dev/null; fi; } | tr -d '\r' | awk -v p="$1" '
     function val(s) { sub(/^[ \t]+/, "", s); sub(/^[^=]*=/, "", s); return s }
     function first(k, v) { if (!(k in f)) f[k] = v }
     !inb { if (index($0, "  Package [" p "]") == 1) inb = 1; next }
@@ -177,16 +179,77 @@ app_request() {
   return 0
 }
 
-# appbackup and apprestore: only "request" is accepted. The backup and restore tickets
-# fill them in.
-# -> 1 not available yet, 2 bad arguments or request.
-cmd_appbackup() { app_stub appbackup "$@"; }
-cmd_apprestore() { app_stub apprestore "$@"; }
+# appbackup and apprestore: only "request" is accepted.
+# appbackup -> 0 backed up, 1 failed, 2 bad arguments or request, 3 refused or busy.
+cmd_appbackup() {
+  app_args appbackup "$@" || return 2
+  need_lib savescript_appbackup.sh appbackup || return 1
+  app_backup
+}
 
-app_stub() {
-  if [ "$2" != request ] || [ $# -gt 2 ]; then say "$1 failed: use $1 request"; return 2; fi
-  app_request "$1" || return 2
-  log "$1 $APP_PKG not available yet"
-  say "$1: not available yet in SaveScript $VERSION ($APP_PKG)"
+# The restore ticket fills this in. -> 1 not available yet, 2 bad arguments or request.
+cmd_apprestore() {
+  app_args apprestore "$@" || return 2
+  log "apprestore $APP_PKG not available yet"
+  say "apprestore: not available yet in SaveScript $VERSION ($APP_PKG)"
   return 1
+}
+
+app_args() {
+  if [ "$2" != request ] || [ $# -gt 2 ]; then say "$1 failed: use $1 request"; return 2; fi
+  app_request "$1"
+}
+
+# ---- app backups on DEST ----
+
+# An app backup id: YYYY-MM-DD_HHMMSS (snap_id_ok's plain form).
+app_id_ok() {
+  case $1 in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9]) return 0 ;; esac
+  return 1
+}
+
+# Value of key $2 in app backup meta file $1.
+app_meta() { sed -n "s/^$2=//p" "$1" 2>/dev/null | head -n 1 | tr -d '\r'; }
+
+# The finished backup ids of package $1 (a folder with an app.meta), oldest first.
+app_ids() {
+  for d in "$R$DEST/_apps/$1"/*; do
+    [ -d "$d" ] && [ ! -L "$d" ] && [ -f "$d/app.meta" ] && app_id_ok "${d##*/}" && printf '%s\n' "${d##*/}"
+  done | LC_ALL=C sort
+}
+
+# APP lines for list: APP <package> <id> <unix time> <bytes> <versionName> <flags>.
+app_list_lines() {
+  for pd in "$R$DEST/_apps"/*; do
+    pk=${pd##*/}
+    [ -d "$pd" ] && [ ! -L "$pd" ] && app_valid_pkg "$pk" || continue
+    app_ids "$pk" | while IFS= read -r id; do
+      m=$pd/$id/app.meta
+      awk -v pk="$pk" -v id="$id" '
+        { i = index($0, "="); if (i && !(substr($0, 1, i - 1) in v)) v[substr($0, 1, i - 1)] = substr($0, i + 1) }
+        END {
+          t = v["time"]; b = v["bytes"]; ver = v["versionName"]; fl = v["flags"]
+          if (t !~ /^[0-9]+$/) t = 0; if (b !~ /^[0-9]+$/) b = 0
+          gsub(/[ \t]/, "_", ver); if (ver == "") ver = "-"; if (fl !~ /^[a-z_,]+$/) fl = "-"
+          print "APP " pk " " id " " t " " b " " ver " " fl
+        }' "$m"
+    done
+  done
+}
+
+# Keeps the newest APP_KEEP (at least 1) backups of package $1 and deletes the others.
+# Leftover <id>.part folders (a backup that was stopped) go too. -> PRUNED
+app_prune() {
+  PRUNED=0
+  ak=$APP_KEEP; [ "$ak" -ge 1 ] 2>/dev/null || ak=1
+  for d in "$R$DEST/_apps/$1"/*.part; do
+    [ -d "$d" ] && [ ! -L "$d" ] && app_id_ok "$(basename "$d" .part)" && rm -rf "$d"
+  done
+  app_ids "$1" > "$W/apids"
+  n=$(wc -l < "$W/apids" | tr -d ' ')
+  head -n "$(( n > ak ? n - ak : 0 ))" "$W/apids" | while IFS= read -r id; do
+    app_id_ok "$id" && rm -rf "$R$DEST/_apps/$1/$id"
+  done
+  PRUNED=$(( n > ak ? n - ak : 0 ))
+  [ $PRUNED = 0 ] || log "prune _apps/$1 removed=$PRUNED"
 }
