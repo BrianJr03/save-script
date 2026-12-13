@@ -368,23 +368,40 @@ walk_args() {
   { echo '('; awk 'NR > 1 { print "-o" } { print "-path"; print }' "$W/excl"; printf '%s\n' ')' -prune -o; } >> "$W/walk"
 }
 
+# Runs "$@" from folder $1 on every file named in $W/f0 (NUL separated, from find
+# -print0), its output to file $2. Small batches through xargs, never find -exec {} +:
+# toybox sizes those by sysconf(_SC_ARG_MAX), which can be more than execve takes, and a
+# refused batch was lost without a word (#91). Without xargs, one file at a time. -> 1 when a command failed or fewer lines came out than files went in.
+each_file() {
+  ef_d=$1; ef_o=$2; shift 2
+  : > "$ef_o"
+  ef_n=$(tr -cd '\000' < "$W/f0" | wc -c | tr -d ' ')
+  [ "$ef_n" = 0 ] && return 0
+  [ -n "$XARGS_OK" ] || { printf 'x\000' | xargs -0 -s 65536 true > /dev/null 2>&1 && XARGS_OK=1 || XARGS_OK=0; }
+  if [ "$XARGS_OK" = 1 ]; then
+    ( cd "$ef_d" && xargs -0 -s 65536 "$@" ) < "$W/f0" > "$ef_o" 2>/dev/null || return 1
+  else
+    tr '\000' '\n' < "$W/f0" | ( cd "$ef_d" && while IFS= read -r ef_f; do "$@" "$ef_f" || exit 1; done ) > "$ef_o" 2>/dev/null || return 1
+  fi
+  [ "$(wc -l < "$ef_o" | tr -d ' ')" -ge "$ef_n" ]
+}
+
 # ---- manifest: size, mtime, hash, uid, gid, mode, path (tab separated, path last) ----
-# Reads the source list in $W/srcs (paths relative to the root), writes $1.
+# Reads the source list in $W/srcs (paths relative to the root), writes $1. -> 1 when a
+# file could not be read (nothing written): a short list would make files look removed.
 build_manifest() {
   out=$1
   walk_args
   set --
   while IFS= read -r a; do set -- "$@" "$a"; done < "$W/walk"
-  (
-    cd "$R/" || exit 1
-    case $STAT_KIND in
-      c) find "$@" -type f -exec stat -c "%s$TAB%Y$TAB%u$TAB%g$TAB%a$TAB%n" {} + ;;
-      f) find "$@" -type f -exec stat -f "%z$TAB%m$TAB%u$TAB%g$TAB%Lp$TAB%N" {} + ;;
-      *) find "$@" -type f -print | sed "s/^/-$TAB-$TAB-$TAB-$TAB-$TAB/" ;;
-    esac
-  ) > "$W/m.stat" 2>/dev/null
+  ( cd "$R/" && find "$@" -type f -print0 ) > "$W/f0" 2>/dev/null || return 1
+  case $STAT_KIND in
+    c) each_file "$R/" "$W/m.stat" stat -c "%s$TAB%Y$TAB%u$TAB%g$TAB%a$TAB%n" || return 1 ;;
+    f) each_file "$R/" "$W/m.stat" stat -f "%z$TAB%m$TAB%u$TAB%g$TAB%Lp$TAB%N" || return 1 ;;
+    *) tr '\000' '\n' < "$W/f0" | sed "s/^/-$TAB-$TAB-$TAB-$TAB-$TAB/" > "$W/m.stat" ;;
+  esac
   if [ -n "$HASH" ]; then
-    ( cd "$R/" && find "$@" -type f -exec $HASH {} + ) > "$W/m.hash" 2>/dev/null
+    each_file "$R/" "$W/m.hash" $HASH || return 1
   else
     : > "$W/m.hash"
     note_no_hash
@@ -572,7 +589,12 @@ snap_emu_body() {
 
   tries=0
   while :; do
-    build_manifest "$W/m1"
+    if ! build_manifest "$W/m1"; then
+      log "error $emu cannot read every file"
+      tries=$((tries + 1))
+      if [ $tries -ge 2 ]; then log "unstable $emu"; RESULT=unstable; return 0; fi
+      sleep "$SETTLE"; continue
+    fi
     files=$(wc -l < "$W/m1" | tr -d ' ')
     if [ "$files" = 0 ] && [ "$SNAP_FORCE" != 1 ]; then log "skip $emu empty"; RESULT=skip; return 0; fi
     changed=$(count_changed "$W/last" "$W/m1")
@@ -590,7 +612,7 @@ snap_emu_body() {
     ARC_BASE=$dir/.$id.partial
     make_archive
     case $? in
-      0) build_manifest "$W/m2"; same_file "$W/m1" "$W/m2" && break ;;
+      0) build_manifest "$W/m2" && same_file "$W/m1" "$W/m2" && break ;;
       3) ;;
       *) log "error $emu archive failed"; drop_partial; return 1 ;;
     esac
