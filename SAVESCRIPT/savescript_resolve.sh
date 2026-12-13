@@ -313,6 +313,7 @@ sb_res_nxnative_saves() {
 #   Program Files (x86)/Steam/userdata/<steam id>/<appid> (and Program Files/...)
 #   DroidDeck's own Steam: <Steam root>/userdata/<steam id>/<appid>, when it has a file
 #   (real Steam makes an empty one for every game played)
+#   DroidDeck's native Linux games, which have no prefix (#85): see sbr_linux_home
 # Left out: AppData's Microsoft, Temp, CEF, EasyAntiCheat (anti-cheat service),
 # UnrealEngine (engine cache), wine_gecko and wine_mono (Wine's own downloads),
 # GameAnalytics (telemetry), nwjs and User Data (browser runtime data), dxvk (shader
@@ -335,6 +336,13 @@ SBR_WINE_DENY_OLD='|microsoft|temp|cef|'
 # Steam games (<id> the appid) or non-Steam shortcuts (<id> 2^31 or more); compatdata/0
 # is Proton's default prefix, never a game's.
 SBR_DD_STEAM=files/linuxfs/root/.local/share/Steam
+# DroidDeck's Linux home (root's), below /data/data/<package>/, for native Linux games.
+SBR_DD_HOME=files/linuxfs/root
+# Folders in it that hold no game's saves: the desktop's, graphics' and the x86
+# emulators' own (lowercase, between "|"). Names starting with droiddeck or "." and
+# Steam's own (steam, steam-*, steamos*, ...) are left out too, and so are those with
+# cache or crash in them.
+SBR_LINUX_DENY='|applications|autostart|box64|box86|dconf|dxvk|fex|fex-emu|flatpak|fontconfig|gtk-2.0|gtk-3.0|gtk-4.0|gvfs-metadata|ibus|icons|keyrings|lutris|menus|mesa|mime|nvidia|procps|proton|pulse|systemd|trash|umu|unity3d|vkd3d|vkd3d-proton|vulkan|wine|xdg-desktop-portal|'
 SBR_TAB=$(printf '\t')
 SBR_CR=$(printf '\r')
 SBR_NL='
@@ -500,7 +508,46 @@ sb_res_wine_saves() {
     esac
   done
   sbr_wine_steam_userdata "$1"
+  sbr_linux_home "$1"
   return 0
+}
+
+# ---- DroidDeck's native Linux games (#85) ----
+# A native Linux game has no prefix: it keeps its saves in root's home in DroidDeck's
+# rootfs (files/linuxfs/root), owned by the app like the rest of it (seen on the user's
+# Thor: Antivirus Survivors in .local/share/AntivirusSurvivors). sbr_linux_home prints,
+# for package $1, each of these folders that holds a file:
+#   .local/share/<X>             (Godot's godot/app_userdata/<game> is the unit godot)
+#   .config/<X>
+#   .config/unity3d/<company>    (Unity's, one unit per company like LocalLow/<company>)
+# but those SBR_LINUX_DENY names, Steam's own, those starting with droiddeck or "." and those
+# with cache or crash in their name. Steam's root (.local/share/Steam) is never read
+# here. No link is followed, as in a prefix.
+sbr_linux_home() {
+  _sbr_hb=/data/data/$1
+  _sbr_hh=$_sbr_hb/$SBR_DD_HOME
+  sbr_real_dir "${SB_ROOT:-}$_sbr_hh" && sbr_no_link "$_sbr_hb" "$_sbr_hh" || return 0
+  for _sbr_hd in .local/share .config .config/unity3d; do
+    sbr_real_dir "${SB_ROOT:-}$_sbr_hh/$_sbr_hd" && sbr_no_link "$_sbr_hh" "$_sbr_hh/$_sbr_hd" || continue
+    for _sbr_hx in "${SB_ROOT:-}$_sbr_hh/$_sbr_hd"/*; do
+      sbr_real_dir "$_sbr_hx" || continue
+      sbr_linux_skip "$_sbr_hd" "${_sbr_hx##*/}" && continue
+      [ -n "$(find "$_sbr_hx" -type f 2>/dev/null | head -n 1)" ] || continue
+      sbr_wine_unit "${_sbr_hx#"${SB_ROOT:-}"}" "$_sbr_hh/$_sbr_hd"
+    done
+  done
+}
+
+# True when folder name $2 in $1 (.local/share, .config or .config/unity3d) of the Linux
+# home is not a game's (see sbr_linux_home).
+sbr_linux_skip() {
+  case $2 in ''|.*) return 0 ;; esac
+  sbr_lower_v "$2"
+  case $_sbr_lv in *cache*|*crash*) return 0 ;; esac
+  [ "$1" = .config/unity3d ] && return 1
+  # Steam's own (steam, steam-runtime, steamtinkerlaunch), not a game like SteamWorld Dig.
+  case $_sbr_lv in droiddeck*|steam|steam[-_.]*|steamos*|steamtinkerlaunch) return 0 ;; esac
+  sbr_wine_skip "$SBR_LINUX_DENY" "$_sbr_lv"
 }
 
 # DroidDeck's userdata/<steam id>/<appid> folders (device paths) that hold a file, in
@@ -806,7 +853,9 @@ sb_games_nxnative() {
 # The container is containers/<n> or virtual_containers/<id> (GameHub Lite), the
 # home folder's name, xuser-STEAM_<appid> or xuser-CUSTOM_GAME_<n> (GameNative), or
 # compatdata/<id> (DroidDeck); it never has a ":". DroidDeck's own Steam userdata is
-# steam:userdata/<steam id>/<appid> (container "steam", outside any prefix). The path
+# steam:userdata/<steam id>/<appid> (container "steam", outside any prefix), and its
+# native Linux games' folders are linux:<path in root's home> (container "linux", #85):
+# linux:.local/share/AntivirusSurvivors, linux:.config/unity3d/<company>. The path
 # in drive_c leaves out users/<Wine user>/, so the same
 # game's key ends the same in both apps (steamuser, xuser): AppData/Roaming/Balatro,
 # Documents/My Games/NieR_Automata. users/Public stays (users/Public/Documents/<X>), and
@@ -827,6 +876,15 @@ sbr_wine_key() {
       _sbr_kr=${2#/data/data/"$1/$SBR_DD_STEAM"/}
       case $_sbr_kr in userdata/*/*/*) return 1 ;; esac
       printf 'steam:%s\n' "$_sbr_kr"; return 0 ;;
+    /data/data/"$1/$SBR_DD_STEAM"/steamapps/compatdata/*) ;;
+    /data/data/"$1/$SBR_DD_HOME"/.local/share/?*|/data/data/"$1/$SBR_DD_HOME"/.config/?*)
+      _sbr_kr=${2#/data/data/"$1/$SBR_DD_HOME"/}
+      case $_sbr_kr in
+        .local/share/*/*|.config/unity3d/*/*) return 1 ;;
+        .config/unity3d/?*) ;;
+        .config/*/*) return 1 ;;
+      esac
+      printf 'linux:%s\n' "$_sbr_kr"; return 0 ;;
   esac
   case $2 in
     /data/data/"$1/$SBR_DD_STEAM"/steamapps/compatdata/*/pfx/drive_c/?*)
@@ -861,6 +919,8 @@ sbr_wine_unit_of() {
       sbr_wine_userdata_of "/data/data/$1/$SBR_DD_STEAM" "$2"; return ;;
     /data/data/"$1/$SBR_DD_STEAM"/steamapps/compatdata/?*/pfx/drive_c/?*)
       _sbr_ob=/data/data/$1/$SBR_DD_STEAM/steamapps/compatdata; _sbr_ow=pfx/drive_c ;;
+    /data/data/"$1/$SBR_DD_HOME"/.local/share/?*/?*|/data/data/"$1/$SBR_DD_HOME"/.config/?*/?*)
+      sbr_linux_unit_of "/data/data/$1/$SBR_DD_HOME" "$2"; return ;;
     "$_sbr_of"/usr/home/containers/?*/drive_c/?*) _sbr_ob=$_sbr_of/usr/home/containers; _sbr_ow=drive_c ;;
     "$_sbr_of"/usr/home/virtual_containers/?*/drive_c/?*) _sbr_ob=$_sbr_of/usr/home/virtual_containers; _sbr_ow=drive_c ;;
     "$_sbr_of"/imagefs_shared/home/?*/.wine/drive_c/?*) _sbr_ob=$_sbr_of/imagefs_shared/home; _sbr_ow=.wine/drive_c ;;
@@ -925,6 +985,28 @@ sbr_wine_userdata_of() {
   case $_sbr_oa in ''|*[!0-9]*|7|760|241100) return 1 ;; esac
   [ -n "$_sbr_or" ] || return 1
   printf '%s\t%s\n' "$1" "$1/userdata/$_sbr_oi/$_sbr_oa"
+}
+
+# For sbr_wine_unit_of: $2 a file below DroidDeck's Linux home $1 (a device path) in one
+# of sbr_linux_home's folders -> "<home>\t<that folder>". Fails for a folder it leaves
+# out (Steam's root among them) and a path with a control character or an empty, "." or
+# ".." part.
+sbr_linux_unit_of() {
+  sbr_has_ctrl "$2" && return 1
+  _sbr_or=${2#"$1"/}
+  case /$_sbr_or/ in *//*|*/./*|*/../*) return 1 ;; esac
+  case $_sbr_or in
+    .local/share/*) _sbr_ou=.local/share ;;
+    .config/unity3d/*/*) _sbr_ou=.config/unity3d ;;
+    .config/*) _sbr_ou=.config ;;
+    *) return 1 ;;
+  esac
+  _sbr_or=${_sbr_or#"$_sbr_ou"/}
+  _sbr_ox=${_sbr_or%%/*}
+  # A file inside the folder: at least one part below it.
+  case $_sbr_or in */?*) ;; *) return 1 ;; esac
+  sbr_linux_skip "$_sbr_ou" "$_sbr_ox" && return 1
+  printf '%s\t%s\n' "$1" "$1/$_sbr_ou/$_sbr_ox"
 }
 
 # $1 package, $2 the device path of a file that is in no save folder now

@@ -195,6 +195,9 @@ EMU_gamenative="app.gamenative|@wine_saves|-"
 # drive_c>, for example compatdata/4689340:AppData/Roaming/Godot, and Steam's own
 # userdata/<steam id>/<appid> folders (only those with files) are steam:userdata/<steam
 # id>/<appid>. Games on an SD card or in DroidDeck's other stores (Epic, GOG) are not read.
+# Native Linux games (no prefix) keep saves in the Linux home, files/linuxfs/root: its
+# .local/share/<folder>, .config/<folder> and .config/unity3d/<company> are keyed
+# linux:<path>, for example linux:.local/share/AntivirusSurvivors (system folders left out).
 # new emulators in 0.1.6: droiddeck
 EMU_droiddeck="com.droiddeck.launcher|@wine_saves|-"
 
