@@ -23,6 +23,10 @@ KEEP=10
 # (taken before every restore, id ending in -prerestore) are kept for 30 days on top.
 KEEP_DAILY=7
 
+# Whole app backups (DEST/_apps): how many backups to keep per app. Older ones are
+# deleted after each new one. The newest backup is never deleted.
+APP_KEEP=3
+
 # While an emulator stays open, take a snapshot every this many minutes (0 = off).
 INTERVAL=30
 
