@@ -286,7 +286,8 @@ apr_prebackup() {
 $(app_fields "$APP_PKG" "$W/appdump")
 EOF
   app_apk_paths || { WHY="pm path gave no usable APK for $APP_PKG"; return 1; }
-  # No pruning: the backup being restored must stay (APP_KEEP applies at the next appbackup).
+  # No pruning here: the backup being restored must stay. APP_KEEP is applied after the
+  # restore works, sparing that backup and this one.
   keep=$APP_KEEP; APP_KEEP=1000000; APP_PRE=1
   app_backup_body "$APR_UID" "$vc" "$vn" "$inst" "$split" "$debug"
   prc=$?
