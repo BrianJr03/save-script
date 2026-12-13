@@ -43,9 +43,11 @@ SHIM_BODY = {
           'if [ "$1" = force-stop ] && [ ! -e "$SB_ROOT/../uidps/$2.stay" ]; then rm -f "$SB_ROOT/../uidps/$2"; fi\n',
     # chmod is real (logged like the others): the run folder's mode is checked.
     "chmod": f'exec "{REAL_CHMOD}" "$@"\n',
-    # pm path lists every package as installed unless $SB_ROOT/../uninstalled/<name> exists.
+    # pm path lists every package as installed unless $SB_ROOT/../uninstalled/<name> exists,
+    # with the lines in $SB_ROOT/../pmpath/<name> if that file exists.
     # pm list packages prints $SB_ROOT/../pm_list (it fails without one).
-    "pm": 'if [ "$1" = path ] && [ ! -e "$SB_ROOT/../uninstalled/$2" ]; then echo "package:/data/app/$2/base.apk"; fi\n'
+    "pm": 'if [ "$1" = path ] && [ ! -e "$SB_ROOT/../uninstalled/$2" ]; then\n'
+          '  if [ -r "$SB_ROOT/../pmpath/$2" ]; then cat "$SB_ROOT/../pmpath/$2"; else echo "package:/data/app/$2/base.apk"; fi\nfi\n'
           'if [ "$1" = list ]; then cat "$SB_ROOT/../pm_list" 2>/dev/null || exit 1; fi\n',
     # pidof prints the pids in $SB_ROOT/../pids/<name> and logs what it answered.
     # With a <name>.seq file it answers from that instead, one line per call: "<pid> <adj>"
@@ -158,6 +160,17 @@ class Device:
         """dumpsys package <package> prints text as it is."""
         with open(os.path.join(self.tmp, "dumpsys", package + ".full"), "w") as f:
             f.write(text)
+
+    def apk_paths(self, package, paths):
+        """What pm path <package> prints: one package:<path> line per APK."""
+        os.makedirs(os.path.join(self.tmp, "pmpath"), exist_ok=True)
+        with open(os.path.join(self.tmp, "pmpath", package), "w") as f:
+            f.writelines(f"package:{p}\n" for p in paths)
+
+    def free_kb(self, kb):
+        """df -k reports kb free on every folder."""
+        self.shim("df", f'echo "Filesystem 1K-blocks Used Available Use% Mounted on"\n'
+                        f'echo "/dev/fake 99999999 1 {kb} 1% /"\n')
 
     def diskstats(self, text):
         with open(os.path.join(self.tmp, "dumpsys", "diskstats"), "w") as f:
@@ -287,7 +300,7 @@ exec "{REAL_TAR}" "$@"
         env = dict(os.environ, SB_ROOT=self.root, SB_SHIMLOG=self.shimlog, COPYFILE_DISABLE="1", SB_STOP_WAIT="1",
                    SB_RUN_UID=str(os.getuid()), SB_APP_UID_MIN="1",
                    SB_SH=SHELL, SB_FAKE_PROC="1", SB_WATCH_POLL="0.1", SB_WATCH_MAX="600", SB_BOOT_WAIT="20",
-                   SB_INTERVAL_UNIT="1", PATH=self.shims + os.pathsep + os.environ["PATH"])
+                   SB_INTERVAL_UNIT="1", SB_APP_POLL="0.1", PATH=self.shims + os.pathsep + os.environ["PATH"])
         env.update(self.extra_env)
         return env
 
