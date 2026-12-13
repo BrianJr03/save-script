@@ -71,6 +71,8 @@ lines of the log.
 | `move <src-emu> <id> <key> <dst-emu> <container> [plan] [profile=<a>:<b>]` | Copy one PC game's save from a snapshot into another app or container. See [Copy a PC save to another app](#copy-a-pc-save-to-another-app). |
 | `export <emu> <id>` | Write one snapshot to a file you can move to another device. See [Move saves to another device](#move-saves-to-another-device). |
 | `import <file> [plan] [as=<emu>] [profile=<id>]` | Add an exported snapshot to this device's backups. It never restores by itself. See [Move saves to another device](#move-saves-to-another-device). |
+| `applist` | Write `savescript_apps.txt`, the apps you installed. See [App backups](#app-backups). |
+| `appbackup request` / `apprestore request` | Back up or restore the app named in `savescript_app_request.txt`. Not available yet. See [App backups](#app-backups). |
 | `prune [emu\|all]` | Delete old snapshots by the retention rules below. `now` also prunes an emulator after each new snapshot. |
 | `start` | Start the watcher. See [Watcher](#watcher). |
 | `stop` | Stop the watcher |
@@ -372,6 +374,50 @@ from `savescript_export_request.txt` (`SRC <emu> <snapshot-id>`) and
 `savescript_import_request.txt` (`FILE <path>`, optional `AS <emu>` and `PROFILE <id>`)
 next to the script. The log lines are `export <emu> <id> file=<name> bytes=<n>` and
 `import <src-emu> <id> -> <emu> <new-id> as=<emu|-> profile=<id|-> rewrite=<0|1>`.
+
+## App backups
+
+Whole app backups (the app, its data, `Android/data` and `obb`) are on the way. This
+version has the app list and the request file; backing up and restoring come in a later
+release. Backups will go to `DEST/_apps/<package>/` and hold the app's private data, so
+keep them somewhere safe. `APP_KEEP` (default 3) is how many backups are kept per app:
+older ones are deleted after each new one, and the newest is never deleted.
+
+`sh savescript_ctl.sh applist` writes `savescript_apps.txt` (a temp file, then a rename),
+one tab separated record per line:
+
+```
+APPS  <unix-time> <savescript-version>
+APP   <package> <uid> <versionCode> <versionName> <installer> <apk-bytes> <data-bytes> <cache-bytes> <flags>
+```
+
+- One `APP` line per app from `pm list packages -3`, sorted by package. A value SaveScript
+  can't read is `-`. Labels aren't listed (Android's shell tools don't print them).
+- `installer` is the app that installed it (`com.android.vending` for Play).
+- `apk-bytes` is the size of the app's APK files. `data-bytes` (cache included) and
+  `cache-bytes` are the system's last storage count, which can be a day old.
+- `flags` is `-` or a comma separated list: `thorsm` (ThorSM itself, never backed up),
+  `shared_uid` (the app shares its user id with other apps, so a restore can't safely
+  give it back its own files), `split` (installed from more than one APK), `debuggable`.
+- New fields may be added at the end of a line.
+
+`appbackup request` and `apprestore request` read `savescript_app_request.txt` next to the
+script (tab separated, unknown lines skipped, CR at line ends ignored, the first line of a
+key wins):
+
+```
+APP       <package>
+ID        <backup-id>          (apprestore: the backup to put back)
+GAMEFILES <skip|keep>          (appbackup, optional, default skip)
+```
+
+`Android/data` and `obb` are always backed up. `GAMEFILES` is about the games installed
+inside an app's own data, such as Steam libraries and Wine game files in GameHub Lite or
+GameNative: they are left out unless it is `keep`. It has no effect on other apps.
+
+For now both check the request, then write `<command>: not available yet in SaveScript
+<version> (<package>)` to the status file and exit 1. A bad request ends with
+`<command> failed: <reason>` and exit 2.
 
 ## Watcher
 

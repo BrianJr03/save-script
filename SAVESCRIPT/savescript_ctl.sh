@@ -17,6 +17,9 @@
 #   import <file> [plan] [as=<emu>] [profile=<id>]
 #                      add an exported snapshot to this device's backups (never restores);
 #                      both write savescript_transfer.txt (savescript_transfer.sh)
+#   applist            write savescript_apps.txt: the user apps (savescript_apps.sh)
+#   appbackup|apprestore request
+#                      back up or restore the app in savescript_app_request.txt (not yet)
 #   prune [emu|all]    apply KEEP, KEEP_DAILY and the pre-restore rule (savescript_restore.sh)
 #   start              start the background watcher (savescript_watch.sh), replacing a running one
 #   stop               stop it
@@ -826,7 +829,7 @@ main() {
   # Tests only: a /proc/<pid> entry under SB_ROOT, so lock owners look alive.
   [ "${SB_FAKE_PROC:-0}" = 1 ] && mkdir -p "$R$PROC/$$"
   load_conf
-  case $1 in list|report|games|restore|move|export|import|prune|now|start|stop|autostart|uninstall) note_dead_watcher ;; esac
+  case $1 in list|report|games|restore|move|export|import|applist|appbackup|apprestore|prune|now|start|stop|autostart|uninstall) note_dead_watcher ;; esac
   case $1 in
     list) cmd_list "$2" ;;
     report) detect_tools; cmd_report ;;
@@ -838,11 +841,12 @@ main() {
     export|import)
       detect_tools; need_restore_lib "$1" && need_lib savescript_games.sh "$1" && GAMES_LOADED=1 &&
         need_lib savescript_transfer.sh "$1" && c=$1 && shift && "cmd_$c" "$@" ;;
+    applist|appbackup|apprestore) detect_tools; need_lib savescript_apps.sh "$1" && c=$1 && shift && "cmd_$c" "$@" ;;
     prune) need_restore_lib prune && cmd_prune "$2" ;;
     now) detect_tools; cmd_now "$2" "$3" ;;
     start|stop|uninstall) detect_tools; need_service_lib "$1" && "cmd_$1" ;;
     autostart) detect_tools; need_service_lib autostart && cmd_autostart "$2" ;;
-    *) echo "usage: savescript_ctl.sh now [emu|all] [reason] | list [emu] | report | games [emu|all] | restore <emu> <id> | move <src emu> <id> <key> <dst emu> <container> [plan] [profile=<a>:<b>] | export <emu> <id> | import <file> [plan] [as=<emu>] [profile=<id>] | prune [emu|all] | start | stop | autostart on|off | uninstall"; return 2 ;;
+    *) echo "usage: savescript_ctl.sh now [emu|all] [reason] | list [emu] | report | games [emu|all] | restore <emu> <id> | move <src emu> <id> <key> <dst emu> <container> [plan] [profile=<a>:<b>] | export <emu> <id> | import <file> [plan] [as=<emu>] [profile=<id>] | applist | appbackup request | apprestore request | prune [emu|all] | start | stop | autostart on|off | uninstall"; return 2 ;;
   esac
   rc=$?
   trim_log

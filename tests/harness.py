@@ -25,9 +25,13 @@ REAL_CHMOD = shutil.which("chmod")
 
 SHIM_NAMES = ("am", "dumpsys", "pidof", "getprop", "chown", "chmod", "chcon", "restorecon", "input", "pm", "ps")
 
-# dumpsys prints "versionName=<v>" from $SB_ROOT/../dumpsys/<package>, if that file exists.
+# dumpsys package <p> prints $SB_ROOT/../dumpsys/<p>.full as it is, else "versionName=<v>"
+# from $SB_ROOT/../dumpsys/<p>, if that file exists. dumpsys diskstats prints
+# $SB_ROOT/../dumpsys/diskstats.
 SHIM_BODY = {
-    "dumpsys": 'if [ "$1" = package ] && [ -r "$SB_ROOT/../dumpsys/$2" ]; then\n'
+    "dumpsys": 'if [ "$1" = diskstats ]; then cat "$SB_ROOT/../dumpsys/diskstats" 2>/dev/null; exit 0; fi\n'
+               'if [ "$1" = package ] && [ -r "$SB_ROOT/../dumpsys/$2.full" ]; then cat "$SB_ROOT/../dumpsys/$2.full"; exit 0; fi\n'
+               'if [ "$1" = package ] && [ -r "$SB_ROOT/../dumpsys/$2" ]; then\n'
                '  echo "    versionName=$(cat "$SB_ROOT/../dumpsys/$2")"\nfi\n',
     # getprop answers from $SB_ROOT/../props/<name>, else "fake-<name>".
     "getprop": 'if [ -r "$SB_ROOT/../props/$1" ]; then cat "$SB_ROOT/../props/$1"; else echo "fake-$1"; fi\n',
@@ -40,7 +44,9 @@ SHIM_BODY = {
     # chmod is real (logged like the others): the run folder's mode is checked.
     "chmod": f'exec "{REAL_CHMOD}" "$@"\n',
     # pm path lists every package as installed unless $SB_ROOT/../uninstalled/<name> exists.
-    "pm": 'if [ "$1" = path ] && [ ! -e "$SB_ROOT/../uninstalled/$2" ]; then echo "package:/data/app/$2/base.apk"; fi\n',
+    # pm list packages prints $SB_ROOT/../pm_list (it fails without one).
+    "pm": 'if [ "$1" = path ] && [ ! -e "$SB_ROOT/../uninstalled/$2" ]; then echo "package:/data/app/$2/base.apk"; fi\n'
+          'if [ "$1" = list ]; then cat "$SB_ROOT/../pm_list" 2>/dev/null || exit 1; fi\n',
     # pidof prints the pids in $SB_ROOT/../pids/<name> and logs what it answered.
     # With a <name>.seq file it answers from that instead, one line per call: "<pid> <adj>"
     # (it also writes that oom_score_adj) or "none"; past the last line, no process.
@@ -142,6 +148,20 @@ class Device:
     def version(self, package, name):
         with open(os.path.join(self.tmp, "dumpsys", package), "w") as f:
             f.write(name)
+
+    def user_apps(self, lines):
+        """What pm list packages prints: lines like "package:<p> uid:<uid>"."""
+        with open(os.path.join(self.tmp, "pm_list"), "w") as f:
+            f.writelines(line + "\n" for line in lines)
+
+    def app_dump(self, package, text):
+        """dumpsys package <package> prints text as it is."""
+        with open(os.path.join(self.tmp, "dumpsys", package + ".full"), "w") as f:
+            f.write(text)
+
+    def diskstats(self, text):
+        with open(os.path.join(self.tmp, "dumpsys", "diskstats"), "w") as f:
+            f.write(text)
 
     def shim(self, name, body):
         path = os.path.join(self.shims, name)

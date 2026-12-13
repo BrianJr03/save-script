@@ -28,7 +28,7 @@ def test_launchers_are_one_comment_and_one_sh_line():
 def test_conf_example_has_emulator_marker_and_general_keys():
     text = open(os.path.join(PACKAGE, "savescript.conf.example")).read()
     assert "# --- emulators (see docs/emulators.md) ---" in text
-    for key in ("DEST", "STATES", "KEEP", "KEEP_DAILY", "INTERVAL", "SETTLE", "OPEN_ADJ", "OPEN_CHECKS",
+    for key in ("DEST", "STATES", "KEEP", "KEEP_DAILY", "APP_KEEP", "INTERVAL", "SETTLE", "OPEN_ADJ", "OPEN_CHECKS",
                 "CLOSE_ADJ", "AUTOSTART", "ENABLED"):
         assert re.search(rf"^{key}=", text, re.M), key
 
@@ -47,7 +47,7 @@ def test_ci_zip_check_lists_every_script():
     ci = open(os.path.join(os.path.dirname(PACKAGE), ".github", "workflows", "ci.yml")).read()
     for f in ("savescript_ctl.sh", "savescript_resolve.sh", "savescript_restore.sh",
               "savescript_service.sh", "savescript_watch.sh", "savescript_games.sh", "savescript_move.sh",
-              "savescript_transfer.sh"):
+              "savescript_transfer.sh", "savescript_apps.sh"):
         assert f in ci, f
 
 
@@ -80,3 +80,9 @@ def test_transfer_lib_ships_in_the_package():
     text = open(os.path.join(PACKAGE, "savescript_transfer.sh"), newline="").read()
     assert "\r" not in text
     assert "cmd_export()" in text and "cmd_import()" in text
+
+
+def test_apps_lib_ships_in_the_package():
+    text = open(os.path.join(PACKAGE, "savescript_apps.sh"), newline="").read()
+    assert "\r" not in text
+    assert "cmd_applist()" in text and "cmd_appbackup()" in text and "cmd_apprestore()" in text
