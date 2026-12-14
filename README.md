@@ -73,7 +73,7 @@ lines of the log.
 | `import <file> [plan] [as=<emu>] [profile=<id>]` | Add an exported snapshot to this device's backups. It never restores by itself. See [Move saves to another device](#move-saves-to-another-device). |
 | `applist` | Write `savescript_apps.txt`, the apps you installed. See [App backups](#app-backups). |
 | `appbackup request` | Back up the app named in `savescript_app_request.txt`. See [App backups](#app-backups). |
-| `apprestore request` | Restore an app backup. Not available yet. |
+| `apprestore request` | Put an app backup back: the app, its data and its permissions. See [Restore an app](#restore-an-app). |
 | `prune [emu\|all]` | Delete old snapshots by the retention rules below. `now` also prunes an emulator after each new snapshot. |
 | `start` | Start the watcher. See [Watcher](#watcher). |
 | `stop` | Stop the watcher |
@@ -379,8 +379,8 @@ next to the script. The log lines are `export <emu> <id> file=<name> bytes=<n>` 
 ## App backups
 
 SaveScript can back up a whole app you installed: its APK files, its private data, its
-`Android/data` and `obb` folders and the permissions you granted it. Restoring comes in a
-later release.
+`Android/data` and `obb` folders and the permissions you granted it, and put it all back
+later, even after the app was uninstalled.
 
 **Your private data is in these backups.** Sign-ins, messages, keys and anything else the
 app keeps for itself end up in `DEST/_apps` on shared storage, where any app with storage
@@ -412,15 +412,15 @@ key wins):
 ```
 APP       <package>
 ID        <backup-id>          (apprestore: the backup to put back)
-GAMEFILES <skip|keep>          (appbackup, optional, default skip)
+GAMEFILES <skip|keep>          (optional, default skip: appbackup, and the backup apprestore
+                                takes first)
 ```
 
 `Android/data` and `obb` are always backed up. `GAMEFILES` is about the games installed
 inside an app's own data, such as Steam libraries and Wine game files in GameHub Lite or
 GameNative: they are left out unless it is `keep`. It has no effect on other apps.
 
-A bad request ends with `<command> failed: <reason>` and exit 2. `apprestore` then writes
-`apprestore: not available yet in SaveScript <version> (<package>)` and exits 1.
+A bad request ends with `<command> failed: <reason>` and exit 2.
 
 ### Back up an app
 
@@ -462,6 +462,78 @@ then writes `DEST/_apps/<package>/<id>/` (id `YYYY-MM-DD_HHMMSS`):
   the same failed line and exits 3.
 - The log line is `appbackup <package> id=<id> bytes=<on disk> read=<bytes read>
   gamefiles=<skip|keep> ext=<0|1>`.
+
+### Restore an app
+
+`apprestore request` puts back the backup named by `APP` and `ID`: the backup's APKs, its
+private data, `Android/data` and `obb`, and the permissions in `perms.txt`. It works for an
+app that was uninstalled and for one that is installed now (its data is replaced, not
+merged). In order:
+
+1. **Check.** The backup must be finished (`app.meta` there) and name the same app and id.
+   Refused: system apps, apps that share their user id, and an installed app that is signed
+   with another key than the backup. A request that names ThorSM is a bad request (exit 2). `/data` must have room for the copies, the
+   unpacked data and the install, plus 64 MB.
+2. **Copy and check.** The APKs and archives are copied into SaveScript's private folder, so
+   nothing on shared storage can change them after the checks. Each APK must match the size
+   and checksum in `app.meta`. Each archive may only hold the app's own folders: no `..`, no
+   file below a link, no hard links, devices or fifos. The private data archive may not hold
+   `cache`, `code_cache` or `lib` either.
+3. **Unpack** next to the app's folders (`/data/data/.<package>.restore-<id>` and so on), and
+   check the result again.
+4. **Back up first.** If the app is installed, it is backed up like `appbackup` would (with
+   the request's `GAMEFILES`), so you can go back with that backup. A restore never deletes
+   a backup until it has worked; then `APP_KEEP` is applied to the app's backups, but the
+   backup it restored from and the one it just took are always kept, so for a while there
+   can be one or two more than `APP_KEEP`.
+5. **Install** the backup's APKs with `pm install -r -d` (split APKs in one session), with
+   the app that installed it originally when that app is still on the device. The backup's
+   version goes in even when it is older, if Android allows it: Android may refuse to
+   downgrade an app that isn't debuggable. If Android refuses the APK (another signature or
+   a downgrade), the restore stops there and the app's data is untouched. A failure after
+   the install (the installed version isn't the backup's, the app won't stop, owners or
+   labels can't be set, a swap that was rolled back) leaves the backup's APK installed with
+   the app's old data; the pre-restore backup has the app as it was.
+6. **Owners and labels.** The app is closed. The unpacked folders get the new install's user
+   id (an app can get a new one after a reinstall), the fresh folders' modes and SELinux
+   labels, and empty `cache` and `code_cache` folders like the fresh install's.
+   `Android/data` and `obb` get the app's user with group `ext_data_rw` / `ext_obb_rw`.
+7. **Swap.** Each live folder is renamed to `.<package>.old-<id>` and the restored one takes
+   its place. If any step fails, every folder is put back as it was. If a folder can't be
+   put back, the status line says so: look for `.<package>.old-<id>` folders. A folder the
+   backup doesn't have (no `obb`, say) is left alone.
+8. **Permissions** from `perms.txt` are granted again. One that can't be granted is logged
+   and counted in the status line, but doesn't fail the restore.
+9. **Finish.** With a `GAMEFILES skip` backup of GameHub Lite or GameNative, the game
+   installs the backup left out are moved over from the app's current folders, so installed
+   games stay installed. Then the old folders are deleted. If a game folder can't be moved,
+   the old folders stay and the status line says so.
+
+- **Sign in again.** Apps that keep their sign-in in Android's Keystore (many banking,
+  messaging and Google sign-ins) can't use it after a reinstall: the keys stay with the old
+  install. The app's other data comes back, but you may have to sign in again.
+- **Storage size in Settings** may be wrong for the app after a restore: Android counts an
+  app's `Android/data` and `obb` by a quota id that a restore can't set. It doesn't affect
+  the app.
+- **Your private data** goes back from shared storage, so restore only backups you made and
+  kept safe.
+- While it runs, `savescript_app_progress.txt` has the same line as for `appbackup`, with
+  command `apprestore`, the id being restored and phase `check`, `copy`, `unpack`,
+  `prebackup` (the backup's own phase is the message), `install`, `data`, `ext`, `perms`,
+  `finish`, then `done` or `failed`.
+- When it's done, it writes `apprestore: <package> restored from <id> (pre-restore backup
+  <id|none>)[; ...]` to the status file and exits 0. The line can end with
+  `; <n> permissions could not be granted again`, `; kept <n> installed game folders` and
+  `; some game files stayed in the .<package>.old-<id> folders`.
+- When it fails, it writes `apprestore failed: <reason>` and exits 1. A bad request (ThorSM,
+  say) or a backup that isn't there exits 2. A refused app, or another snapshot, restore or
+  backup running, exits 3. A reason that starts with `signature-mismatch:` or
+  `downgrade-refused:` means Android refused the backup's APK and nothing changed; it exits
+  3. SaveScript never uninstalls an app to get around either.
+- If the device restarts during a restore, the next restore of that app cleans up what was
+  left. A moved-aside `.<package>.old-<id>` folder is put back only if the app is installed
+  and its folder is missing; otherwise it is deleted (the backup taken before that restore
+  has its data).
 
 ## Watcher
 

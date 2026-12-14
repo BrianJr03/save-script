@@ -20,7 +20,7 @@
 #                      both write savescript_transfer.txt (savescript_transfer.sh)
 #   applist            write savescript_apps.txt: the user apps (savescript_apps.sh)
 #   appbackup|apprestore request
-#                      back up or restore the app in savescript_app_request.txt (not yet)
+#                      back up or restore the app in savescript_app_request.txt
 #   prune [emu|all]    apply KEEP, KEEP_DAILY and the pre-restore rule (savescript_restore.sh)
 #   start              start the background watcher (savescript_watch.sh), replacing a running one
 #   stop               stop it
