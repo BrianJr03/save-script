@@ -43,7 +43,7 @@
 # SB_ROOT (empty on the device) is put in front of every absolute path, so the tests can
 # run this file against a fake device tree.
 
-VERSION=0.1.7
+VERSION=0.1.8
 
 R=${SB_ROOT:-}
 RUN=/data/local/tmp/savescript
