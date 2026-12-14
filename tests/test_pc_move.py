@@ -93,6 +93,7 @@ def test_gta_iv_plan_writes_nothing_and_lists_each_file(thor):
     for slot in SLOTS:
         f = files[f"0F74F4C4/{slot}"]
         assert f[0] == "new" and f[2] == str(len(BLOB) + 1) and f[4:] == ["-", "-", "-"]
+    assert lines[-1][2] == str(sum(int(r[2]) for r in files.values()))
     ps = files["0F74F4C4/ProfileSettings"]
     assert ps[0] == "overwrite" and ps[4] == str(len(b"gn settings")) and ps[6] in ("src", "dst", "equal")
     assert [k[0] for k in records(thor, "KEEP")] == ["0F74F4C4/ControlMap.dat"]

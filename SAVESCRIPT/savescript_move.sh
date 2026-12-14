@@ -297,8 +297,9 @@ mv_prepare() {
     fi
     printf 'FILE\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' $st "${p#"${MV_TU#/}"/}" "$ssz" "$smt" "$dsz" "$dmt" $nw >> "$W/mvout"
     MV_FILES=$((MV_FILES + 1))
-    case $ssz in ''|*[!0-9]*) ;; *) MV_BYTES=$((MV_BYTES + ssz)) ;; esac
   done < "$W/plan"
+  # Summed in awk: mksh's integers are 32-bit and the files can pass 2 GB (#99).
+  MV_BYTES=$(awk -F '\t' '$1 == "FILE" && $4 ~ /^[0-9]+$/ { s += $4 } END { printf "%.0f\n", s }' "$W/mvout")
   if [ -d "$R$MV_TU" ]; then
     ( cd "$R$MV_TU" && find . -type f ) 2>/dev/null | sed 's|^\./||' | LC_ALL=C sort | while IFS= read -r f; do
       [ -e "$SRC$MV_TU/$f" ] && continue

@@ -139,10 +139,11 @@ tr_free_kb() {
   df -k "$1" 2>/dev/null | awk 'NR > 1 { a = (NF >= 6) ? $4 : (NF == 5 ? $3 : "") } END { if (a ~ /^[0-9]+$/) print a }'
 }
 
-# True when folder $1 (host path) has room for $2 bytes and a margin.
+# True when folder $1 (host path) has room for the sum of the byte counts after it and a
+# margin. The math is in awk: mksh's integers are 32-bit, and snapshots pass 2 GB (#99).
 tr_room() {
-  kb=$(tr_free_kb "$1")
-  [ -z "$kb" ] || [ "$kb" -ge $(( $2 / 1024 + 256 )) ]
+  kb=$(tr_free_kb "$1"); shift
+  [ -z "$kb" ] || awk -v kb="$kb" -v b="$*" 'BEGIN { n = split(b, a, " "); for (i = 1; i <= n; i++) s += a[i]; exit !(kb + 0 >= s / 1024 + 256) }'
 }
 
 # The paths in the manifest of .meta $1, one per line.
@@ -198,8 +199,7 @@ tr_export() {
   } > "$X/savescript_export.txt"
   od=$R$EXPORT_DIR
   mkdir -p "$od" 2>/dev/null && [ -d "$od" ] || { tr_refuse write-failed "cannot write $EXPORT_DIR"; return; }
-  need=$((bytes + $(wc -c < "$X/$2.meta") + 10240))
-  tr_room "$od" "$need" || { tr_refuse no-space "not enough free space in $EXPORT_DIR"; return; }
+  tr_room "$od" "$bytes" "$(wc -c < "$X/$2.meta" | tr -d ' ')" 10240 || { tr_refuse no-space "not enough free space in $EXPORT_DIR"; return; }
   TR_NAME=$1_$2.savescript.tar
   part=$od/.$TR_NAME.partial
   rm -f "$part"
@@ -617,7 +617,7 @@ tr_add() {
     arc=$W/new.tar.gz
   fi
   bytes=$(wc -c < "$arc" | tr -d ' ')
-  tr_room "$dir" "$((bytes * 2))" || { tr_refuse no-space "not enough free space in $DEST"; return; }
+  tr_room "$dir" "$bytes" "$bytes" || { tr_refuse no-space "not enough free space in $DEST"; return; }
   part=$dir/.$TR_NID.partial.tar.gz
   if ! prog_run write "$bytes" cp "$arc" "$part" || ! mv -f "$part" "$dir/$TR_NID.tar.gz"; then
     rm -f "$part"; tr_refuse write-failed "cannot write $DEST/$TR_TGT"; return
