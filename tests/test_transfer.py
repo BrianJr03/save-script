@@ -470,6 +470,39 @@ def test_request_files_and_no_space(fake_a, fake_b):
     assert fake_a.run("export", "fake", "nope").returncode == 1 and error(fake_a) == "not-found"
 
 
+BIG = 3000000000
+
+
+def big_wc(device, size):
+    """A wc -c that reports BIG bytes for any input of exactly size bytes (a snapshot over 2 GB)."""
+    real = shutil.which("wc")
+    device.shim("wc", f'[ "$*" = -c ] || exec "{real}" "$@"\n'
+                      f'n=$("{real}" -c | tr -d " ")\n'
+                      f'[ "$n" = {size} ] && n={BIG}\n'
+                      f'echo "$n"\n')
+
+
+def test_room_check_over_2gb(fake_a, fake_b):
+    # mksh has 32-bit integers: the room check must not overflow on a size over 2 GB (#99).
+    sid = only_snap(fake_a, "fake")
+    size = os.path.getsize(fake_a.dev(f"{DEST}/fake/{sid}.tar.gz"))
+    big_wc(fake_a, size)
+    need_kb = BIG // 1024 + 256
+    fake_a.free_kb(need_kb - 1000)
+    assert fake_a.run("export", "fake", sid).returncode == 1 and error(fake_a) == "no-space"
+    fake_a.free_kb(need_kb + 1000)
+    assert fake_a.run("export", "fake", sid).returncode == 0, result(fake_a)
+    assert records(fake_a, "FILE")
+    f = carry(fake_a.dev(f"{EXPORT_DIR}/fake_{sid}.savescript.tar"), fake_b)
+    big_wc(fake_b, size)
+    fake_b.free_kb(2 * need_kb - 1000)
+    assert fake_b.run("import", f).returncode == 1 and error(fake_b) == "no-space"
+    assert fake_b.snaps("fake") == []
+    fake_b.free_kb(2 * need_kb + 1000)
+    assert fake_b.run("import", f).returncode == 0, result(fake_b)
+    assert len(fake_b.snaps("fake")) == 1
+
+
 # ---- PC ----
 
 @pytest.fixture
