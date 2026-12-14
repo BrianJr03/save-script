@@ -184,6 +184,7 @@ app_request() {
 # appbackup -> 0 backed up, 1 failed, 2 bad arguments or request, 3 refused or busy.
 cmd_appbackup() {
   app_args appbackup "$@" || return 2
+  PROG_SUBJ=$APP_PKG
   need_lib savescript_appbackup.sh appbackup || return 1
   app_backup
 }
@@ -192,6 +193,7 @@ cmd_appbackup() {
 # busy (savescript_apprestore.sh).
 cmd_apprestore() {
   app_args apprestore "$@" || return 2
+  PROG_SUBJ=$APP_PKG
   need_lib savescript_appbackup.sh apprestore && need_lib savescript_apprestore.sh apprestore || return 1
   app_restore
 }

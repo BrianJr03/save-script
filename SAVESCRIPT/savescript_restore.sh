@@ -415,7 +415,7 @@ no_link_on_path() {
 # that file's mode; then it is renamed over the target, so the target is replaced in one
 # step. -> WHY when a link stopped it.
 apply_restore() {
-  RESTORED=0; WHY=
+  RESTORED=0; WHY=; ar_n=$(grep -c "^f$TAB" "$W/plan"); prog copy 0 "$ar_n" files
   while IFS="$TAB" read -r ty new ref p; do
     no_link_on_path "$p" || return 1
     if [ "$ty" = d ]; then
@@ -435,7 +435,7 @@ apply_restore() {
     touch -r "$SRC/$p" "$tmp" 2>/dev/null
     [ -n "$mode" ] && chmod "$mode" "$tmp" 2>/dev/null
     if ! no_link_on_path "$p" || ! mv -f "$tmp" "$R/$p" 2>/dev/null; then rm -f "$tmp"; return 1; fi
-    RESTORED=$((RESTORED + 1))
+    RESTORED=$((RESTORED + 1)); prog copy "$RESTORED" "$ar_n" files
   done < "$W/plan"
 }
 
@@ -614,20 +614,23 @@ restore_emu() {
       rfail "${WHY:-no save folders configured}"; return 1 ;;
   esac
 
+  prog unpack 0 0 -
   stage_snapshot "$rd" "$sid" "$fmt"
   case $? in
     0) ;;
     1) log "error $remu unsafe snapshot ($WHY)"; say "restore failed: unsafe snapshot, nothing changed ($WHY)"; return 1 ;;
     *) rfail "$WHY, nothing changed"; return 1 ;;
   esac
+  prog check 0 0 -
   if ! check_manifest "$meta"; then
     log "error $remu snapshot damaged"; say "restore failed: snapshot damaged, nothing changed ($WHY)"; return 1
   fi
   [ "$SIZES_ONLY" = 1 ] && log "warn $remu snapshot $sid has no hashes to check, checked sizes"
 
+  prog stop 0 0 -
   stop_package "$rpkg" "$ruid" || { rfail "$rpkg did not stop${WHY:+ ($WHY)}, nothing changed"; return 1; }
 
-  SNAP_FORCE=1; SNAP_SUFFIX=-prerestore; SNAP_STATES=$sstates
+  SNAP_FORCE=1; SNAP_SUFFIX=-prerestore; SNAP_STATES=$sstates; PROG_SUB=prebackup
   snap_emu "$remu" prerestore
   case $RESULT in
     backup) pre=$SNAP_ID ;;
@@ -637,6 +640,7 @@ restore_emu() {
 
   plan_restore || { rfail "unsafe target: $WHY, nothing changed"; return 1; }
   apply_restore || { rfail "${WHY:+unsafe target: $WHY, }copy stopped after $RESTORED files; pre-restore snapshot $pre has the files from before"; return 1; }
+  prog owners "$RESTORED" "$RESTORED" files
   fix_owners "$remu"
   if [ "$SAVES_SPEC" = @nxnative_saves ]; then
     refresh_work_copies || { rfail "${WHY:+unsafe target: $WHY, }could not refresh a .work folder; pre-restore snapshot $pre has the files from before"; return 1; }
@@ -669,6 +673,7 @@ cmd_restore() {
   if ! valid_id "$1" || ! valid_id "$2"; then
     say "restore failed: give an emulator id and a snapshot id"; return 2
   fi
+  PROG_SUBJ=$1; PROG_ID=$2
   if ! lock_snap; then say "restore: a snapshot or restore is in progress"; return 1; fi
   MARKER=$R$RUN/restoring.$1
   echo $$ > "$MARKER"

@@ -30,12 +30,10 @@
 #   compression), bytes (the backup's size on disk), ext (0|1), ctl (SaveScript version)
 #   apk=<name>\t<bytes>\t<md5 or sha1, or ->   (one line per APK)
 #
-# While it runs, savescript_app_progress.txt (next to savescript_ctl.sh, a temp file then
-# a rename) holds one tab separated line:
-#   APPPROGRESS <unix time> <savescript version> appbackup <package> <id or -> <phase>
-#               <bytes done> <bytes total> [<message>]
-# phase: stop, apk, data, ext, finish, then done or failed (message says why). Bytes are
-# the files read so far (from /proc/<tar pid>/io while a tar runs) and in all.
+# Progress goes to savescript_progress.txt (savescript_progress.sh, docs/progress.md):
+# subject the package, id the backup's (once chosen), unit bytes, phase stop, apk, data,
+# ext, finish, then done or failed. Bytes are the files read so far (from
+# /proc/<tar pid>/io while a tar runs) and in all.
 #
 # APPEXCL: game installs left out with GAMEFILES skip. One row per line, tab separated:
 #   <package> <data|ext> <folder glob> <names kept in it, "|" between, or ->
@@ -68,20 +66,15 @@ app.gamenative	data	Steam/steamapps/common	-
 app.gamenative	data	files/Steam/steamapps/common	-
 app.gamenative	ext	files/Steam/steamapps/common	-"
 
-APPPF=$HERE/savescript_app_progress.txt
 APP_POLL=${SB_APP_POLL:-1}
 
-# Writes the progress line: phase $1, bytes done $2, total $3, message $4. apprestore
-# (savescript_apprestore.sh) sets APP_CMD and APP_RID (the backup it restores); the backup
-# it takes first (APP_PRE=1) shows as phase prebackup, with this file's phase as the message.
+# Progress (prog): phase $1, bytes done $2, total $3, message $4. apprestore
+# (savescript_apprestore.sh) sets APP_RID (the backup it restores); the backup it takes
+# first (APP_PRE=1) shows as phase prebackup, with this file's phase as the message.
 app_progress() {
-  [ "$APP_PRE" = 1 ] && set -- prebackup "$2" "$3" "$1${4:+: $4}"
-  { printf 'APPPROGRESS\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s' "$(date +%s)" "$VERSION" "${APP_CMD:-appbackup}" \
-      "$APP_PKG" "${APP_RID:-${APP_BID:--}}" "$1" "${2:-0}" "${3:-0}"
-    [ -z "$4" ] || printf '\t%s' "$4"
-    echo
-  } > "$APPPF.tmp" 2>/dev/null && mv -f "$APPPF.tmp" "$APPPF" 2>/dev/null
-  return 0
+  PROG_ID=${APP_RID:-${APP_BID:--}}
+  PROG_SUB=; [ "$APP_PRE" = 1 ] && PROG_SUB=prebackup
+  prog "$1" "$2" "$3" bytes "$4"
 }
 
 # Byte math in awk: mksh's numbers are 32 bits. $1 + $2.
@@ -248,7 +241,6 @@ app_signature() {
 
 app_fail() {
   log "error appbackup $APP_PKG: $1"
-  app_progress failed "$APP_DONE" "$APP_TOTAL" "$1"
   say "appbackup failed: $1"
 }
 
@@ -377,7 +369,6 @@ app_backup_body() {
   APP_PART=
   app_prune "$APP_PKG"
   log "appbackup $APP_PKG id=$APP_BID bytes=$on_disk read=$APP_DONE gamefiles=$APP_GAMES ext=$has_ext"
-  app_progress done "$APP_DONE" "$APP_TOTAL"
   say "appbackup: $APP_PKG backed up ($APP_BID, $on_disk bytes)"
   return 0
 }
