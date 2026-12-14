@@ -74,22 +74,20 @@ games_units() {
 
 # Size, mtime and path (tab separated, path relative to the root) of every file in
 # $W/srcs, without entering what $W/excl leaves out, to $1. Sizes and times only:
-# no hashing.
+# no hashing. -> 1 when a file could not be read (what was read is still in $1).
 games_walk() {
-  gw=$1
+  gw=$1; gw_rc=0
   walk_args
   set --
   while IFS= read -r a; do set -- "$@" "$a"; done < "$W/walk"
-  (
-    cd "$R/" || exit 1
-    case $STAT_KIND in
-      c) find "$@" -type f -exec stat -c "%s$TAB%Y$TAB%n" {} + ;;
-      f) find "$@" -type f -exec stat -f "%z$TAB%m$TAB%N" {} + ;;
-      *) find "$@" -type f -print | sed "s/^/-$TAB-$TAB/" ;;
-    esac
-  ) > "$gw" 2>/dev/null
+  ( cd "$R/" && find "$@" -type f -print0 ) > "$W/f0" 2>/dev/null || gw_rc=1
+  case $STAT_KIND in
+    c) each_file "$R/" "$gw" stat -c "%s$TAB%Y$TAB%n" || gw_rc=1 ;;
+    f) each_file "$R/" "$gw" stat -f "%z$TAB%m$TAB%N" || gw_rc=1 ;;
+    *) tr '\000' '\n' < "$W/f0" | sed "s/^/-$TAB-$TAB/" > "$gw" ;;
+  esac
   [ -s "$W/excl" ] && filter_manifest "$gw"
-  return 0
+  return $gw_rc
 }
 
 # od's decimal bytes on stdin -> a printf format (octal escapes, %%, \\) for awk.
@@ -629,7 +627,7 @@ games_emu() {
     return 0
   fi
   printf 'EMU\t%s\tscanned\t%s\n' "$1" "$GSCAN_T"
-  games_walk "$W/gm"
+  games_walk "$W/gm" || log "error $1 games: cannot read every file, the list may be short"
   games_assign
   while IFS= read -r b; do
     log "games $1: skipped a unit (tab, | or both quotes in its key): $(printf '%s' "$b" | tr '\t' ' ')"
@@ -742,8 +740,9 @@ games_pick() {
   gsel=$(conf_get "GAMES_$1")
   if [ -z "$gsel" ]; then log "skip $1 no games chosen"; RESULT=skip; return 1; fi
   games_units "$1" || return 1
-  # Only the units the listing shows (with files) count; the "-<path>" cuts stay.
-  games_walk "$W/gm"
+  # Only the units the listing shows (with files) count; the "-<path>" cuts stay. A
+  # short listing could leave a chosen game out of the snapshot, so it fails instead.
+  games_walk "$W/gm" || { log "error $1 cannot read every file"; return 1; }
   games_assign
   awk -F '\t' 'FILENAME == ARGV[1] { has[$1 "\t" $2] = 1; next }
     index($0, "\t") == 0 || (($1 "\t" $2) in has)' "$W/gu" "$W/units" > "$W/gunits"

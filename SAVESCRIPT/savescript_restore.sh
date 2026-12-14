@@ -301,12 +301,15 @@ check_manifest() {
     { p = $0; for (i = 0; i < 6; i++) p = substr(p, index(p, "\t") + 1); if (!(p in s)) print }' \
     "$W/pcskipf" - > "$W/mf"
   ( cd "$SRC" && find . -type f ) 2>/dev/null | sed 's|^\./||' > "$W/sfiles"
-  ( cd "$SRC" && case $STAT_KIND in
-      c) find . -type f -exec stat -c "%s$TAB%n" {} + ;;
-      f) find . -type f -exec stat -f "%z$TAB%N" {} + ;;
-    esac ) 2>/dev/null | sed "s|$TAB\./|$TAB|" > "$W/ssize"
+  ( cd "$SRC" && find . -type f -print0 ) > "$W/f0" 2>/dev/null || { WHY="cannot list the unpacked files"; return 1; }
+  : > "$W/ssize.r"
+  case $STAT_KIND in
+    c) each_file "$SRC" "$W/ssize.r" stat -c "%s$TAB%n" ;;
+    f) each_file "$SRC" "$W/ssize.r" stat -f "%z$TAB%N" ;;
+  esac || { WHY="cannot read every unpacked file"; return 1; }
+  sed "s|$TAB\./|$TAB|" "$W/ssize.r" > "$W/ssize"
   : > "$W/shash"
-  [ -n "$HASH" ] && ( cd "$SRC" && find . -type f -exec $HASH {} + ) > "$W/shash" 2>/dev/null
+  if [ -n "$HASH" ] && ! each_file "$SRC" "$W/shash" $HASH; then WHY="cannot read every unpacked file"; return 1; fi
   WHY=$(awk -v hl="$HASH_LEN" -v hs="$HASH_SKIP" -v so="$W/sizesonly" '
     FILENAME == ARGV[1] { n = substr($0, hs + 1); sub(/^\.\//, "", n); h[n] = substr($0, 1, hl); next }
     FILENAME == ARGV[2] { i = index($0, "\t"); sz[substr($0, i + 1)] = substr($0, 1, i - 1); next }
