@@ -236,6 +236,7 @@ mv_prepare() {
     1) mv_refuse unsafe_snapshot "$WHY"; return ;;
     *) mv_refuse no_snapshot "$WHY"; return ;;
   esac
+  prog check 0 0 -
   check_manifest "$meta" || { mv_refuse damaged "snapshot damaged ($WHY)"; return; }
   ssrc=$SRC/${su#/}
   [ -d "$ssrc" ] && [ ! -L "$ssrc" ] || { mv_refuse no_game "snapshot $2 has no $3"; return; }
@@ -339,6 +340,7 @@ mv_fail() {
 
 cmd_move() {
   : > "$W/mvout"; MV_CODE=; MV_MSG=; MV_MODE=run; MV_MAP=; MV_TREE=
+  for a in "$@"; do [ "$a" = plan ] && prog_off; done
   if [ "$1" = request ]; then
     case $2 in ''|plan) ;; *) mv_refuse bad_args "unknown option '$2'"; mv_write failed; say "move failed: $MV_MSG"; return 2 ;; esac
     if ! tr -d '\r' < "$MOVE_REQ" > "$W/mvreq" 2>/dev/null; then
@@ -362,6 +364,7 @@ cmd_move() {
       *) mv_refuse bad_args "unknown option '$a'"; mv_write failed; say "move failed: $MV_MSG"; return 2 ;;
     esac
   done
+  valid_id "$MV_SRC" && PROG_SUBJ=$MV_SRC; valid_id "$MV_SNAP" && PROG_ID=$MV_SNAP
   if ! lock_snap; then
     mv_refuse busy "a snapshot or restore is in progress"; mv_write failed; say "move: $MV_MSG"; return 1
   fi
@@ -376,6 +379,7 @@ cmd_move() {
 }
 
 mv_go() {
+  prog unpack 0 0 -
   if ! mv_prepare "$MV_SRC" "$MV_SNAP" "$MV_KEY" "$MV_DST" "$MV_DC"; then
     if [ "$MV_MODE" = plan ]; then
       mv_write plan; say "move plan written to $MOVEF (refused: $MV_MSG)"; return 1
@@ -395,9 +399,10 @@ mv_go() {
   fi
 
   [ "$duid" -ge "${SB_APP_UID_MIN:-10000}" ] || { mv_refuse running "cannot read the app's user from /data/data/$MV_DPKG"; mv_fail; return 1; }
+  prog stop 0 0 -
   stop_package "$MV_DPKG" "$duid" || { mv_refuse running "$MV_DPKG did not stop${WHY:+ ($WHY)}"; mv_fail; return 1; }
 
-  SNAP_FORCE=1; SNAP_SUFFIX=-premove
+  SNAP_FORCE=1; SNAP_SUFFIX=-premove; PROG_SUB=prebackup
   snap_emu "$MV_DST" premove
   case $RESULT in
     backup) pre=$SNAP_ID ;;
@@ -413,6 +418,7 @@ mv_go() {
     mv_refuse failed "${WHY:+unsafe target: $WHY, }copy stopped after $RESTORED files"
     mv_fail "; pre-move snapshot $pre has the files from before"; return 1
   fi
+  prog owners "$RESTORED" "$RESTORED" files
   fix_owners "$MV_DST"
   name=${MV_KEY##*/}
   note=

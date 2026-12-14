@@ -163,6 +163,7 @@ cmd_export() {
   if ! valid_id "$1" || ! valid_id "$2"; then
     tr_refuse bad-args "give an emulator id and a snapshot id"; tr_fail export; return 2
   fi
+  PROG_SUBJ=$1; PROG_ID=$2
   if ! lock_snap; then tr_refuse busy "a snapshot or restore is in progress"; tr_fail export; return 1; fi
   tr_export "$1" "$2"
   trc=$?
@@ -182,7 +183,7 @@ tr_export() {
   [ "$HAS_TAR" = 1 ] || { tr_refuse no-tar "tar is missing"; return; }
   X=$W/exp
   rm -rf "$X"; mkdir -p "$X" || { tr_refuse write-failed "cannot write $RUN"; return; }
-  cp "$rd/$2.tar.gz" "$X/$2.tar.gz" 2>/dev/null && cp "$meta" "$X/$2.meta" 2>/dev/null ||
+  prog_run read "$(prog_size "$rd/$2.tar.gz")" cp "$rd/$2.tar.gz" "$X/$2.tar.gz" && cp "$meta" "$X/$2.meta" 2>/dev/null ||
     { tr_refuse write-failed "cannot read snapshot $2"; return; }
   pkg=$(meta_field "$X/$2.meta" package); [ -n "$pkg" ] || pkg=-
   aver=$(meta_field "$X/$2.meta" version); [ -n "$aver" ] || aver=-
@@ -202,7 +203,7 @@ tr_export() {
   TR_NAME=$1_$2.savescript.tar
   part=$od/.$TR_NAME.partial
   rm -f "$part"
-  if ! tar -cf "$part" -C "$X" savescript_export.txt "$2.tar.gz" "$2.meta" > /dev/null 2>&1 || ! mv -f "$part" "$od/$TR_NAME"; then
+  if ! prog_run write "$bytes" tar -cf "$part" -C "$X" savescript_export.txt "$2.tar.gz" "$2.meta" || ! mv -f "$part" "$od/$TR_NAME"; then
     rm -f "$part"; tr_refuse write-failed "cannot write $EXPORT_DIR/$TR_NAME"; return
   fi
   TR_BYTES=$(wc -c < "$od/$TR_NAME" | tr -d ' ')
@@ -213,6 +214,7 @@ tr_export() {
 
 cmd_import() {
   : > "$W/trout"; TR_CODE=; TR_MSG=; TR_MODE=run; TR_AS=; TR_PROF=
+  for a in "$@"; do [ "$a" = plan ] && prog_off; done
   if [ "$1" = request ]; then
     case $2 in ''|plan) ;; *) tr_refuse bad-args "unknown option '$2'"; tr_fail import; return 2 ;; esac
     if ! tr -d '\r' < "$IMPORT_REQ" > "$W/imreq" 2>/dev/null; then
@@ -240,6 +242,7 @@ cmd_import() {
     [ ${#TR_PROF} = 32 ] || { tr_refuse bad-profile "'$TR_PROF' is not a profile user id"; tr_fail import; return 2; }
     TR_PROF=$(printf '%s\n' "$TR_PROF" | tr abcdef ABCDEF)
   fi
+  PROG_SUBJ=${TR_AS:--}
   if ! lock_snap; then tr_refuse busy "a snapshot or restore is in progress"; tr_fail import; return 1; fi
   tr_import
   trc=$?
@@ -272,14 +275,14 @@ tr_import() {
   [ "$HAS_TAR" = 1 ] && [ "$HAS_GZIP" = 1 ] || { tr_refuse no-tar "tar or gzip is missing"; return; }
   I=$W/imp
   rm -rf "$I"; mkdir -p "$I/x" || { tr_refuse write-failed "cannot write $RUN"; return; }
-  cp "$R$f" "$I/file.tar" 2>/dev/null || { tr_refuse not-found "cannot read $TR_FILE"; return; }
+  prog_run read "$(prog_size "$R$f")" cp "$R$f" "$I/file.tar" || { tr_refuse not-found "cannot read $TR_FILE"; return; }
   tar -tf "$I/file.tar" > "$I/list" 2>/dev/null && tar -tvf "$I/file.tar" > "$I/vlist" 2>/dev/null ||
     { tr_refuse bad-file "not a SaveScript export"; return; }
   check_types "$I/vlist" || { tr_refuse bad-file "$WHY"; return; }
   if grep -v '^[A-Za-z0-9._-]*$' "$I/list" | grep -q . || grep -qx '\.\{0,2\}' "$I/list"; then
     tr_refuse bad-file "not a SaveScript export"; return
   fi
-  tar $TAR_XOPTS -xf "$I/file.tar" -C "$I/x" > /dev/null 2>&1 || { tr_refuse bad-file "cannot unpack $TR_FILE"; return; }
+  prog_run unpack "$(prog_size "$I/file.tar")" tar $TAR_XOPTS -xf "$I/file.tar" -C "$I/x" || { tr_refuse bad-file "cannot unpack $TR_FILE"; return; }
   rm -f "$I/file.tar"
   [ -f "$I/x/savescript_export.txt" ] && tr -d '\r' < "$I/x/savescript_export.txt" > "$I/hdr" 2>/dev/null ||
     { tr_refuse bad-file "not a SaveScript export"; return; }
@@ -314,7 +317,7 @@ tr_import() {
 
   # The target, then (Switch) the profile and the games: choices are refused after all
   # three are listed, so a plan shows what to pick.
-  TR_TGT=${TR_AS:-$TR_SEMU}
+  TR_TGT=${TR_AS:-$TR_SEMU}; PROG_SUBJ=$TR_TGT; PROG_ID=$TR_SID
   tr_targets
   if [ -z "$TR_CODE" ]; then
     emu_spec "$TR_TGT"; TPKG=$PKG; TSAVES=$SAVES_SPEC
@@ -485,6 +488,7 @@ tr_games() {
 # Unpacks and checks the snapshot privately against the target's save folders (in the
 # exporter's names: its package) and its manifest. -> SRC, $W/roots.dst.
 tr_check() {
+  prog check 0 0 -
   meta=$W/imp/x/$TR_SID.meta
   emu_spec "$TR_TGT"
   sstates=$(meta_field "$meta" states); [ "$sstates" = 1 ] || sstates=0
@@ -542,6 +546,7 @@ tr_rewrite() {
   [ "$TPKG" != "$spkg" ] && TR_RW=1
   [ -n "$TR_UID" ] && grep -vqxF -- "$TR_UID" "$W/suids" && TR_RW=1
   if [ $TR_RW = 0 ]; then meta_manifest "$meta" > "$W/newmf"; return 0; fi
+  prog rewrite 0 0 -
   meta_manifest "$meta" | awk -v sp="$spkg" -v dp="$TPKG" -v uid="$TR_UID" -v z="$TR_ZERO16" "$TR_RW_AWK"'
     { p = $0; for (i = 0; i < 6; i++) p = substr(p, index(p, "\t") + 1)
       print substr($0, 1, length($0) - length(p)) rw(p) }' | LC_ALL=C sort -u -t "$TAB" -k7 > "$W/newmf"
@@ -601,6 +606,7 @@ tr_add() {
   arc=$W/imp/x/$TR_SID.tar.gz
   if [ $TR_RW = 1 ]; then
     # The new archive holds the save folders that are in the tree, like a snapshot does.
+    prog pack 0 0 -
     set --
     while IFS= read -r r; do [ -e "$SRC/$r" ] && set -- "$@" "$r"; done < "$W/roots.dst"
     rm -f "$W/new.tar" "$W/new.tar.gz"
@@ -613,7 +619,7 @@ tr_add() {
   bytes=$(wc -c < "$arc" | tr -d ' ')
   tr_room "$dir" "$((bytes * 2))" || { tr_refuse no-space "not enough free space in $DEST"; return; }
   part=$dir/.$TR_NID.partial.tar.gz
-  if ! cp "$arc" "$part" 2>/dev/null || ! mv -f "$part" "$dir/$TR_NID.tar.gz"; then
+  if ! prog_run write "$bytes" cp "$arc" "$part" || ! mv -f "$part" "$dir/$TR_NID.tar.gz"; then
     rm -f "$part"; tr_refuse write-failed "cannot write $DEST/$TR_TGT"; return
   fi
   awk -v id="$TR_NID" -v emu="$TR_TGT" -v pkg="$TPKG" -v by="$bytes" \

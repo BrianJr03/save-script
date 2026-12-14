@@ -45,7 +45,7 @@
 # .restore- folders are deleted; an .old- folder goes back in place when the live one is
 # missing, else it is deleted (its data is in the backup taken before that restore).
 #
-# Progress: savescript_app_progress.txt, as for appbackup, with command apprestore, the
+# Progress: savescript_progress.txt, as for appbackup, with command apprestore, the
 # backup id being restored and phase check, copy, unpack, prebackup (the backup's own phase
 # is the message), install, data, ext, perms, finish, then done or failed.
 # Status: "apprestore: <package> restored from <id> (pre-restore backup <id|none>)[; ...]",
@@ -59,7 +59,6 @@ APR_OBB_GID=1079
 
 apr_fail() {
   log "error apprestore $APP_PKG: $1"
-  app_progress failed "$APR_DONE" "$APR_TOTAL" "$1"
   say "apprestore failed: $1"
   return "${2:-1}"
 }
@@ -468,7 +467,7 @@ apr_clean() {
 
 # -> 0 restored, 1 failed, 2 no such backup, 3 refused or busy.
 app_restore() {
-  APP_CMD=apprestore; APP_RID=$APP_ID; APP_PRE=; APP_BID=; APP_PART=
+  APP_RID=$APP_ID; APP_PRE=; APP_BID=; APP_PART=
   APR_DONE=0; APR_TOTAL=0; APR_PRE=none
   APR_BK=$R$DEST/_apps/$APP_PKG/$APP_ID
   mkdir -p "$W/ar" || { say "apprestore failed: cannot write $RUN"; return 1; }
@@ -572,7 +571,6 @@ EOF
   [ "$APR_CARRIED" = 0 ] || extra="$extra; kept $APR_CARRIED installed game folders"
   [ "$APR_KEEP_OLD" = 0 ] || extra="$extra; some game files stayed in the .$APP_PKG.old-$APP_ID folders"
   log "apprestore $APP_PKG id=$APP_ID pre=$APR_PRE uid=$APR_UID perms=$APR_PERMS_OK/$((APR_PERMS_OK + APR_PERMS_BAD)) games=$APR_CARRIED"
-  app_progress done "$APR_TOTAL" "$APR_TOTAL"
   say "apprestore: $APP_PKG restored from $APP_ID (pre-restore backup $APR_PRE)$extra"
   return 0
 }

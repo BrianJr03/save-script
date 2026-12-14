@@ -80,6 +80,8 @@ lines of the log.
 | `autostart on\|off` | Add or remove the watcher's line in `/data/boot_start.sh` |
 | `uninstall` | Stop the watcher, turn autostart off and delete `/data/local/tmp/savescript`. Your backups in `DEST` and this folder are never touched. |
 
+`now`, `restore`, `move`, `export`, `import`, `appbackup` and `apprestore` write their progress to `savescript_progress.txt` as they run, ending with a `done` or `failed` line. See [docs/progress.md](docs/progress.md).
+
 ## Games list
 
 `sh savescript_ctl.sh games [emu|all]` writes `savescript_games.txt` next to the script
@@ -450,10 +452,7 @@ then writes `DEST/_apps/<package>/<id>/` (id `YYYY-MM-DD_HHMMSS`):
   plus 64 MB. It writes `<id>.part` first and renames it when everything is there, so a
   backup that fails or is stopped never looks finished. The next backup of that app
   deletes a leftover `.part`.
-- While it runs, `savescript_app_progress.txt` next to the script has one tab separated
-  line: `APPPROGRESS <unix-time> <version> appbackup <package> <id> <phase> <bytes-done>
-  <bytes-total> [<message>]`, phase `stop`, `apk`, `data`, `ext`, `finish`, then `done`
-  or `failed` (the message says why). Bytes are the files read, before compression.
+- It writes its progress to `savescript_progress.txt` ([docs/progress.md](docs/progress.md)).
 - `APP_KEEP` (default 3) is how many backups are kept per app: older ones are deleted
   after each new one. `prune` doesn't touch `_apps`.
 - When it's done, it writes `appbackup: <package> backed up (<id>, <bytes> bytes)` to the
@@ -517,10 +516,7 @@ merged). In order:
   the app.
 - **Your private data** goes back from shared storage, so restore only backups you made and
   kept safe.
-- While it runs, `savescript_app_progress.txt` has the same line as for `appbackup`, with
-  command `apprestore`, the id being restored and phase `check`, `copy`, `unpack`,
-  `prebackup` (the backup's own phase is the message), `install`, `data`, `ext`, `perms`,
-  `finish`, then `done` or `failed`.
+- It writes its progress to `savescript_progress.txt` ([docs/progress.md](docs/progress.md)).
 - When it's done, it writes `apprestore: <package> restored from <id> (pre-restore backup
   <id|none>)[; ...]` to the status file and exits 0. The line can end with
   `; <n> permissions could not be granted again`, `; kept <n> installed game folders` and

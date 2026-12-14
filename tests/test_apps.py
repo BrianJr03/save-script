@@ -210,7 +210,7 @@ def meta(device, pkg, bid):
 
 
 def progress(device):
-    return device.read(os.path.join(device.here, "savescript_app_progress.txt")).rstrip("\n").split("\t")
+    return device.read(os.path.join(device.here, "savescript_progress.txt")).rstrip("\n").split("\t")
 
 
 def test_appbackup_saves_apks_data_ext_and_permissions(device):
@@ -243,7 +243,8 @@ def test_appbackup_saves_apks_data_ext_and_permissions(device):
     assert [a[:2] for a in apks] == [["base.apk", "700"], ["split_config.arm64_v8a.apk", "30"]]
     assert all(len(a[2]) in (32, 40) for a in apks)
     p = progress(device)
-    assert p[0] == "APPPROGRESS" and p[3:7] == ["appbackup", ZA, bid, "done"] and p[7] == p[8] == str(730 + 10 + 6)
+    assert p[0] == "PROGRESS" and p[4:8] == ["appbackup", ZA, bid, "done"] and p[8] == p[9] == str(730 + 10 + 6)
+    assert p[10:13] == ["bytes", "1/1", "0"]
     assert f"am force-stop {ZA}" in device.shim_calls()
     assert f"appbackup {ZA} id={bid}" in device.log_lines()[-1]
     device.run("list")
@@ -309,7 +310,7 @@ def test_appbackup_refusals(device):
     device.uninstalled(ZA)
     assert device.run("appbackup", "request").returncode == 3
     assert device.status()["state"] == f"appbackup failed: {ZA} is not installed"
-    assert progress(device)[6:9] == ["failed", "0", "0"]
+    assert progress(device)[7:10] == ["failed", "0", "0"] and progress(device)[12] == "3"
     assert backups(device) == []
     assert not any(c.startswith("am force-stop") for c in device.shim_calls())
 
@@ -332,7 +333,7 @@ def test_failed_backup_leaves_nothing(device):
     assert device.run("appbackup", "request").returncode == 1
     assert device.status()["state"].startswith("appbackup failed: data: tar failed")
     assert backups(device) == []
-    assert progress(device)[6] == "failed"
+    assert progress(device)[7] == "failed"
 
 
 def test_appbackup_keeps_app_keep_backups(device):

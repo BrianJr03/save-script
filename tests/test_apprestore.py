@@ -147,7 +147,7 @@ def test_restore_after_uninstall(device):
     assert dot_dirs(device) == []
     assert backups(device) == [bid]
     p = progress(device)
-    assert p[3:7] == ["apprestore", ZA, bid, "done"] and p[7] == p[8]
+    assert p[4:8] == ["apprestore", ZA, bid, "done"] and p[8] == p[9]
     assert f"apprestore {ZA} id={bid} pre=none uid={NEW_UID} perms=2/2" in device.log()
     assert [n for n in os.listdir(run) if n.startswith("work.")] == []
 
@@ -184,14 +184,14 @@ def test_prebackup_progress_shows_as_one_phase(device):
     on_install(device, uid=os.getuid())
     seen = os.path.join(device.tmp, "seen")
     real = shutil.which("mv")
-    device.shim("mv", f'case "$*" in *savescript_app_progress.txt.tmp*) cat "$2" >> "{seen}" ;; esac\nexec "{real}" "$@"\n')
+    device.shim("mv", f'case "$*" in *savescript_progress.txt.tmp*) cat "$2" >> "{seen}" ;; esac\nexec "{real}" "$@"\n')
     assert restore(device, bid).returncode == 0, device.log()
     lines = [line.split("\t") for line in open(seen).read().splitlines()]
-    assert all(f[3] == "apprestore" and f[5] == bid for f in lines)
-    phases = [f[6] for f in lines]
+    assert all(f[4] == "apprestore" and f[6] == bid for f in lines)
+    phases = [f[7] for f in lines]
     order = [p for i, p in enumerate(phases) if i == 0 or phases[i - 1] != p]
     assert order == ["check", "copy", "unpack", "prebackup", "install", "data", "ext", "perms", "finish", "done"]
-    assert [f[9] for f in lines if f[6] == "prebackup" and len(f) > 9][-1] == "done"
+    assert [f[13] for f in lines if f[7] == "prebackup" and len(f) > 13][-1] == "finish"
 
 
 def test_single_apk_uses_pm_install(device):
@@ -303,7 +303,7 @@ def test_android_refusing_the_apk_changes_nothing(device, failure, start, rc):
     assert device.status()["state"].endswith("nothing changed")
     assert device.read(device.dev(f"/data/data/{ZA}/shared_prefs/prefs.xml")) == "<live/>"
     assert len(backups(device)) == 2 and dot_dirs(device) == []
-    assert progress(device)[6] == "failed"
+    assert progress(device)[7] == "failed"
 
 
 def test_a_failed_swap_puts_every_folder_back(device):

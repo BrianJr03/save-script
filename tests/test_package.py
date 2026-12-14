@@ -48,8 +48,14 @@ def test_ci_zip_check_lists_every_script():
     for f in ("savescript_ctl.sh", "savescript_resolve.sh", "savescript_restore.sh",
               "savescript_service.sh", "savescript_watch.sh", "savescript_games.sh", "savescript_move.sh",
               "savescript_transfer.sh", "savescript_apps.sh", "savescript_appbackup.sh",
-              "savescript_apprestore.sh"):
+              "savescript_apprestore.sh", "savescript_progress.sh"):
         assert f in ci, f
+
+
+def test_progress_lib_ships_in_the_package():
+    text = open(os.path.join(PACKAGE, "savescript_progress.sh"), newline="").read()
+    assert "\r" not in text
+    assert "prog_begin()" in text and "prog_end()" in text
 
 
 def test_games_lib_ships_in_the_package():

@@ -27,7 +27,9 @@
 #   autostart on|off   add or remove its line in /data/boot_start.sh
 #   uninstall          stop, autostart off, remove /data/local/tmp/savescript (backups stay)
 #
-# Every command rewrites savescript_status.txt in this folder.
+# Every command rewrites savescript_status.txt in this folder. now, restore, move,
+# export, import, appbackup and apprestore also write their progress to
+# savescript_progress.txt (savescript_progress.sh, docs/progress.md).
 #
 # Code: the libraries next to this file are the only code it sources. The watcher runs
 # its own copies in /data/local/tmp/savescript and names the folder for the config and
@@ -87,6 +89,14 @@ GAMES_LOADED=0
 STOP_WAIT=${SB_STOP_WAIT:-10}
 LOCK_WAIT=${SB_LOCK_WAIT:-30}
 PRE_KEEP_DAYS=30
+SAY_LAST=
+PROG_ON=0
+
+# Progress (savescript_progress.sh) replaces these when it is loaded; the watcher's
+# snapshots write none.
+prog() { :; }
+prog_off() { :; }
+prog_run() { shift 2; "$@" > /dev/null 2>&1; }
 
 # ---- log and status ----
 log() { echo "$(date '+%m-%d %H:%M:%S') $*" >> "$LOG" 2>/dev/null; }
@@ -132,6 +142,7 @@ say() {
     running*) ;;
     *) [ -n "$DEAD_PIDS" ] && sline="watcher ended unexpectedly; $sline" ;;
   esac
+  SAY_LAST=$sline
   {
     echo "SAVESCRIPT"
     echo "$(date '+%Y-%m-%d %H:%M:%S')  $sline"
@@ -504,15 +515,16 @@ make_archive() {
     set -- "$@" -cf "$ARC_BASE.tar" -C "$R/"
     while IFS= read -r s; do set -- "$@" "$s"; done < "$W/srcs"
     rm -f "$ARC_BASE.tar" "$ARC_BASE.tar.gz"
-    tar $TAR_OPTS "$@" > /dev/null 2>&1
+    prog_run pack "$ARC_BYTES" tar $TAR_OPTS "$@"
     rc=$?
     [ -s "$ARC_BASE.tar" ] || return 1
-    gzip -f "$ARC_BASE.tar" > /dev/null 2>&1 || return 1
+    prog_run compress "$ARC_BYTES" gzip -f "$ARC_BASE.tar" || return 1
     [ $rc = 0 ] || return 3
   else
     # Folders and plain files, parents first, without entering excluded folders. A
     # file that is gone by now is skipped; the manifest check after the copy sees it.
     rm -rf "$ARC_BASE.d"
+    prog copy 0 0 -
     walk_args
     set --
     while IFS= read -r a; do set -- "$@" "$a"; done < "$W/walk"
@@ -537,7 +549,7 @@ drop_partial() { rm -rf "$ARC_BASE.tar" "$ARC_BASE.tar.gz" "$ARC_BASE.d"; }
 snap_emu() {
   snap_emu_body "$@"
   rc=$?
-  SNAP_FORCE=0; SNAP_SUFFIX=; SNAP_STATES=
+  SNAP_FORCE=0; SNAP_SUFFIX=; SNAP_STATES=; PROG_SUB=
   return $rc
 }
 
@@ -589,6 +601,7 @@ snap_emu_body() {
 
   tries=0
   while :; do
+    prog scan 0 0 -
     if ! build_manifest "$W/m1"; then
       log "error $emu cannot read every file"
       tries=$((tries + 1))
@@ -610,9 +623,10 @@ snap_emu_body() {
       sleep 1
     done
     ARC_BASE=$dir/.$id.partial
+    ARC_BYTES=$(awk -F '\t' '{ s += $1 } END { printf "%.0f\n", s }' "$W/m1")
     make_archive
     case $? in
-      0) build_manifest "$W/m2" && same_file "$W/m1" "$W/m2" && break ;;
+      0) prog check 0 0 -; build_manifest "$W/m2" && same_file "$W/m1" "$W/m2" && break ;;
       3) ;;
       *) log "error $emu archive failed"; drop_partial; return 1 ;;
     esac
@@ -622,6 +636,7 @@ snap_emu_body() {
     sleep "$SETTLE"
   done
 
+  prog write 0 0 -
   if [ $FMT = tgz ]; then
     mv -f "$ARC_BASE.tar.gz" "$dir/$id.tar.gz" || { drop_partial; log "error $emu cannot write $DEST/$emu"; return 1; }
     bytes=$(wc -c < "$dir/$id.tar.gz" | tr -d ' ')
@@ -685,11 +700,12 @@ cmd_now() {
   esac
   if [ ! -s "$W/emus" ]; then say "now: no emulators configured"; return 1; fi
   if ! lock_snap; then say "now: another snapshot is in progress"; return 3; fi
-  done_n=0; skip_n=0; miss_n=0; bad_n=0; err_n=0
+  done_n=0; skip_n=0; miss_n=0; bad_n=0; err_n=0; n_e=0; all_e=$(wc -l < "$W/emus" | tr -d ' ')
   while IFS= read -r e; do
+    n_e=$((n_e + 1)); PROG_SUBJ=$e; PROG_ID=-; PROG_PART=$n_e/$all_e
     snap_emu "$e" "$why"
     case $RESULT in
-      backup) done_n=$((done_n + 1)); have_restore_lib && prune_emu "$e" quiet ;;
+      backup) done_n=$((done_n + 1)); PROG_ID=$SNAP_ID; prog prune 0 0 -; have_restore_lib && prune_emu "$e" quiet ;;
       skip) skip_n=$((skip_n + 1)) ;;
       missing) miss_n=$((miss_n + 1)) ;;
       unstable) bad_n=$((bad_n + 1)) ;;
@@ -809,6 +825,8 @@ need_restore_lib() {
 }
 
 cleanup() {
+  crc=$?
+  [ "$PROG_ON" = 1 ] && prog_end "$crc"
   [ -n "$W" ] && rm -rf "$W"
   [ -n "$MARKER" ] && rm -f "$MARKER"
   rm -rf "$R$RUN/stage.$$" "$R$RUN/move.$$" "$R$RUN/xfer.$$"
@@ -849,11 +867,18 @@ main() {
   TMPDIR=$W; export TMPDIR
   : > "$W/excl"
   trap cleanup EXIT
-  trap 'exit 1' INT TERM HUP
+  trap 'PROG_SIG=1; exit 1' INT TERM HUP
   # Tests only: a /proc/<pid> entry under SB_ROOT, so lock owners look alive.
   [ "${SB_FAKE_PROC:-0}" = 1 ] && mkdir -p "$R$PROC/$$"
   load_conf
   case $1 in list|report|games|restore|move|export|import|applist|appbackup|apprestore|prune|now|start|stop|autostart|uninstall) note_dead_watcher ;; esac
+  # Progress is never needed: without savescript_progress.sh (the run folder's copy) a
+  # command runs without it.
+  case $1 in
+    now|restore|move|export|import|appbackup|apprestore)
+      [ -z "$SAVESCRIPT_WATCHER" ] && [ -r "$CODE/savescript_progress.sh" ] && . "$CODE/savescript_progress.sh" &&
+        prog_begin "$1" ;;
+  esac
   case $1 in
     list) cmd_list "$2" ;;
     report) detect_tools; cmd_report ;;
