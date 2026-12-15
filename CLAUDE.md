@@ -21,6 +21,15 @@ Global rules in `~/.claude/CLAUDE.md` apply.
 - Tag `v<VERSION>` where VERSION is the line in `SAVESCRIPT/savescript_ctl.sh`; CI checks they match, builds `SaveScript.zip` and publishes it with its sha256.
 - Run the harness under mksh and dash before every PR.
 
+## Release
+
+- Ships from: `main`, directly.
+- Cut: tag push `v<VERSION>`; CI checks it matches `SAVESCRIPT/savescript_ctl.sh`, builds `SaveScript.zip` and publishes it with its sha256.
+- Version: the `VERSION` line in `SAVESCRIPT/savescript_ctl.sh`.
+- Build check: `python -m pytest -v` under mksh and dash.
+- Hotfix: not set up (ship a patch version).
+- Install: no app (shell scripts installed through ThorSM).
+
 ## Release notes
 
 - No release-notes file. The release is the tagged GitHub release (`SaveScript.zip` plus its sha256); write its notes in the release body, following the `release-notes` skill.
