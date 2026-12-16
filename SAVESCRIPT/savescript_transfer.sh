@@ -62,7 +62,8 @@
 #   FILE      <the file as given>        (import: always, first, so an answer matches its request)
 #   SRC       <emu> <package> <snapshot id> <snapshot unix time> <exporting version>
 #   TARGET    <emu id> <ok|needs-as|refused>  each emulator here that could take it, and
-#             the one asked for (refused when it can't)
+#             the one asked for (refused when it can't, or when Android doesn't list its
+#             app as installed: pm path)
 #   PROFILE   <user id> <name or ->            each profile of an Eden-family target
 #   GAME      <key> <name or ->                each game in the snapshot (the snapshot's
 #             games= list; title ids for Switch saves; game keys for PC saves)
@@ -84,8 +85,10 @@
 #   bad-header     the header can't be read
 #   newer-format   made by a newer SaveScript
 #   damaged        the snapshot doesn't match its manifest
-#   no-target      no emulator here can take it (or "as" names one that isn't set up)
-#   needs-as       the exporter's emulator isn't set up here, a related one is: give as=
+#   no-target      no emulator here can take it (or "as" names one that isn't set up or
+#                  whose app isn't installed)
+#   needs-as       the exporter's emulator isn't set up or installed here, a related one
+#                  is: give as=
 #   app-mismatch   the emulator asked for can't take this app's saves
 #   paths-differ   the files are not in the target's save folders on this device
 #   needs-profile  the Eden-family target has several profiles: give profile=
@@ -382,16 +385,26 @@ tr_targets() {
   grep -qxF -- "$TR_TGT" "$W/tdef" || printf '%s\n' "$TR_TGT" >> "$W/tdef"
   tst=none
   while IFS= read -r e; do
+    gone=0
     if tr_related "$e"; then
-      if [ "$e" = "$TR_TGT" ]; then s=ok; else s=needs-as; fi
+      # An app that isn't installed has no save folders to restore into.
+      if not_installed "$PKG"; then s=refused; gone=1
+      elif [ "$e" = "$TR_TGT" ]; then s=ok; else s=needs-as; fi
     elif [ "$e" = "$TR_TGT" ] && emu_spec "$e"; then s=refused
     else continue
     fi
     tr_rec TARGET "$e" "$s"
-    [ "$e" = "$TR_TGT" ] && tst=$s
+    if [ "$e" = "$TR_TGT" ]; then
+      if [ $gone = 1 ]; then tst=gone; tgpkg=$PKG; else tst=$s; fi
+    fi
   done < "$W/tdef"
   case $tst in
     ok) ;;
+    gone)
+      if [ -n "$TR_AS" ]; then tr_defer no-target "$TR_AS ($tgpkg) isn't installed on this device"
+      elif grep -q "${TAB}needs-as\$" "$W/trout"; then tr_defer needs-as "$TR_SEMU ($tgpkg) isn't installed here: pick the app to add it to"
+      else tr_defer no-target "$TR_SEMU ($tgpkg) isn't installed on this device: install it, then import again"
+      fi ;;
     refused)
       case $sspec in
         @wine_saves) tr_defer app-mismatch "a PC save goes to another app with move: import it as $TR_SEMU first" ;;
