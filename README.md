@@ -364,8 +364,9 @@ Imported snapshots are never pruned.
   package (Eden to Eden Nightly, PPSSPP Gold to PPSSPP). The paths are changed to that
   app's folder. Banana Native and Asterwake also take each other's saves (both are Switch 2
   ports with the same files for a game); Peanuts Native and any other native Switch port
-  only take their own. Any other app is refused. PC saves are imported into the same app;
-  copy a game to another app or container with `move` afterwards.
+  only take their own. Any other app is refused, and so is an app Android doesn't list as
+  installed (`pm path`), even the one the snapshot came from. PC saves are imported into
+  the same app; copy a game to another app or container with `move` afterwards.
 - Eden, Citron, Sudachi and yuzu keep saves under a profile id that differs per device.
   An import puts them under this device's profile. When the app has several profiles,
   pick one with `profile=<id>` (the ids and names are in the plan). An app with no profile
