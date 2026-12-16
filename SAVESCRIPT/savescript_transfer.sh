@@ -36,7 +36,8 @@
 #   - as=<emu> an app whose EMU_ line is the same but for its package (Eden -> Eden
 #     Nightly, PPSSPP Gold -> PPSSPP): each path part that is the exporter's package
 #     becomes this app's. PC apps (@wine_saves) and the native Switch ports
-#     (@nxnative_saves) never map: a PC game goes to another app with "move".
+#     (@nxnative_saves: Peanuts, Banana Native, Asterwake) never map, not even Banana
+#     Native and Asterwake: a PC game goes to another app with "move".
 #   - Eden-family Switch saves (a saves path ending in nand/user/save): the profile user id
 #     in nand/user/save/0000000000000000/<user id>/ becomes this device's. With several
 #     profiles one must be chosen (profile=). The device's profiles are the ones in

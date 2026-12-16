@@ -30,6 +30,11 @@ Default `ENABLED` list:
 ENABLED=retroarch,ppsspp,ppssppduo,ppsspp_free,dolphin,duckstation,aethersx2,azahar,azaharplus,melonds,eden,eden_nightly,peanuts,bananative,gamehub_lite,gamenative,droiddeck
 ```
 
+Asterwake (`asterwake`) has an `EMU_` line but is off by default: it isn't in `ENABLED`.
+Add it to `ENABLED`, or turn it on in ThorSM's Watched emulators card. An empty `ENABLED`
+means every `EMU_` line, so it is on there. An update that brings it (on a
+`# new emulators off in <version>:` line) adds its `EMU_` line but leaves `ENABLED` alone.
+
 ## Defaults
 
 | id | package | saves | states | how it's found | status |
@@ -52,6 +57,7 @@ ENABLED=retroarch,ppsspp,ppssppduo,ppsspp_free,dolphin,duckstation,aethersx2,aza
 | gamenative | app.gamenative | save folders in each Wine prefix (see [PC games](#pc-games)) | none | `@wine_saves`: every `files/imagefs_shared/home/<home>/.wine/drive_c` (`xuser-STEAM_<appid>`, `xuser-CUSTOM_GAME_<n>`). `files/imagefs/home` links there and isn't followed; `proton/*/base_prefix` and `components/` are templates and never read. | Verified: folders on a Thor (GameNative 1.4.0) |
 | droiddeck | com.droiddeck.launcher | save folders in each Proton prefix and in the Linux home (see [PC games](#pc-games)) | none | `@wine_saves`: every `files/linuxfs/root/.local/share/Steam/steamapps/compatdata/<id>/pfx/drive_c` but `0` (internal Steam library only), Steam's `userdata/<id>/<appid>` with files, and native Linux games' folders in `files/linuxfs/root`. | Verified: folders on a Thor (DroidDeck 0.7.1) |
 | bananative | dev.bananative.android | `.../files/saves` | none | Same as peanuts, for Banana Native's Switch 2 games (`.nup` files in `ROMs/switch2`), with its game in `dev.bananative.android:game`. | Verified: folders, launch logs and processes on a Thor; the `:game` process from its manifest |
+| asterwake | dev.asterwake.android | `.../files/saves` | none | Same as bananative (Asterwake is built on Banana Native), for its Switch 2 games, with its game in `dev.asterwake.android:game`. Off by default (not in `ENABLED`). Its own folder, so the same game in Banana Native and Asterwake is two separate saves; a snapshot of one can't be imported into the other. The `<title id>-work` folders in `ROMs/switch2` and the `readiness-<title id>.txt` files aren't saves. | Verified: folders, `pack.tsv` and the `:game` process from its manifest on a Thor (Asterwake 1.3.1) |
 
 `...` is `/data/media/0/Android/data/<package>`.
 
@@ -73,10 +79,10 @@ emulators are listed as one `_shared` entry per folder.
 | RetroArch | path in the save folder without the extension (`mGBA/<name>`) | `.srm`, `.rtc` and other files of the game, its `.state*` files | the file name | a core's own folders |
 | melonDS | file name without `.sav` | the `.sav` and its `.mlN` states | the file name | none; nothing else is listed (the custom save folder can hold ROMs) |
 | NetherSX2, DuckStation | card file name (`Mcd001.ps2`), kind `card`; states by serial (`SCUS-97330`) | | | |
-| Eden and other Switch emulators | title id (`01006A800016E000`) | the title's folder for every user | Peanuts Native's or Banana Native's `packs/<title id>/pack.tsv`, then Peanuts' `ctl/library.json`, then a game file named `... [<title id>]...` in the game folders from Eden's `config/config.ini` (an update's `...800` id names its `...000` base game; folders outside internal storage and SD cards are skipped). Eden's own game list is private to the app and isn't read | the rest of `nand/user/save` |
+| Eden and other Switch emulators | title id (`01006A800016E000`) | the title's folder for every user | Peanuts Native's, Banana Native's or Asterwake's `packs/<title id>/pack.tsv`, then Peanuts' `ctl/library.json`, then a game file named `... [<title id>]...` in the game folders from Eden's `config/config.ini` (an update's `...800` id names its `...000` base game; folders outside internal storage and SD cards are skipped). Eden's own game list is private to the app and isn't read | the rest of `nand/user/save` |
 | GameHub Lite, GameNative (kind `pc`) | `<container>:<folder in drive_c>` without `users/<Wine user>/` (`virtual_containers/7281:AppData/Roaming/Balatro`, `xuser-STEAM_2379780:Program Files (x86)/Steam/userdata/352814189/2379780`) | one save folder | the game's Steam name for app id folders (acf, Goldberg `configs.app.ini`, GameNative's game drive), the game folder in `RenPy`, `Godot/app_userdata`, `LocalLow/<company>`, `PlatinumGames` and `Respawn`, Super Smash Flash 2 for `com.mcleodgaming.ssf2`; otherwise the folder's name | none |
 | DroidDeck (kind `pc`) | as above with `compatdata/<id>` containers (`compatdata/4689340:AppData/Roaming/Godot`), `steam:userdata/<id>/<appid>`, and `linux:<folder in the Linux home>` for native Linux games (`linux:.local/share/AntivirusSurvivors`) | one save folder | as above (a Steam game's appmanifest names every folder of its prefix); a Linux game's folder (or its Godot or Unity game) matched to an appmanifest's `installdir` or `name` | none |
-| Peanuts Native, Banana Native | title id (`0100152000022000`, `0400C3F00006E000`) | `<title id>`, `<title id>_device` and their `.work` copies | the same Switch name lookup as Eden | anything else in `saves` (the `.lock` files are left out) |
+| Peanuts Native, Banana Native, Asterwake | title id (`0100152000022000`, `0400C3F00006E000`) | `<title id>`, `<title id>_device` and their `.work` copies | the same Switch name lookup as Eden | anything else in `saves` (the `.lock` files are left out) |
 
 ## PC games
 

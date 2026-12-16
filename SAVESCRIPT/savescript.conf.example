@@ -52,8 +52,9 @@ CLOSE_ADJ=200
 # the last "autostart on" or "autostart off".
 AUTOSTART=
 
-# The emulators to back up, by id, separated by commas. Empty = every EMU_ line below.
-# A commented-out EMU_ line is not used even when its id is listed here.
+# The emulators to back up, by id, separated by commas. Empty = every EMU_ line below,
+# including the ones that are off by default (Asterwake). A commented-out EMU_ line is not
+# used even when its id is listed here.
 ENABLED=retroarch,ppsspp,ppssppduo,ppsspp_free,dolphin,duckstation,aethersx2,azahar,azaharplus,melonds,eden,eden_nightly,peanuts,bananative,gamehub_lite,gamenative,droiddeck
 
 # One line per emulator:
@@ -165,16 +166,21 @@ EMU_melonds="me.magnum.melonds|@melonds_saves|@melonds_states"
 EMU_eden="dev.eden.eden_emulator|/data/media/0/Android/data/dev.eden.eden_emulator/files/nand/user/save|-"
 EMU_eden_nightly="dev.eden.eden_emulator.nightly|/data/media/0/Android/data/dev.eden.eden_emulator.nightly/files/nand/user/save|-"
 
-# Peanuts Native and Banana Native (Switch and Switch 2 games recompiled to run on
-# Android): saves in Android/data/<pkg>/files/saves, one folder per game's title id,
-# with its <title id>_device save and the .work copies the app swaps in on a commit
-# (seen on the user's Thor; games run in the app's own process). The .lock files there
-# are left out, and so are the games (.nup files in ROMs/switch and ROMs/switch2), the
-# apps' packs and anything else in files/. After a restore, each restored game's .work
-# copy is replaced by a copy of the restored save, so an old one can't win.
+# Peanuts Native, Banana Native and Asterwake (Switch and Switch 2 games recompiled to
+# run on Android; Asterwake is built on Banana Native): saves in
+# Android/data/<pkg>/files/saves, one folder per game's title id, with its
+# <title id>_device save and the .work copies the app swaps in on a commit (seen on the
+# user's Thor; games run in a second process, <pkg>:game). The .lock files there are left
+# out, and so are the games (.nup files in ROMs/switch and ROMs/switch2, with the
+# <title id>-work folders there), the apps' packs and anything else in files/. After a
+# restore, each restored game's .work copy is replaced by a copy of the restored save, so
+# an old one can't win. Asterwake is off by default: add asterwake to ENABLED (or turn it
+# on in ThorSM's Watched emulators card) to back it up.
 # new emulators in 0.1.4: peanuts bananative
+# new emulators off in 0.1.10: asterwake
 EMU_peanuts="dev.nxnative.android.peanuts|@nxnative_saves|-"
 EMU_bananative="dev.bananative.android|@nxnative_saves|-"
+EMU_asterwake="dev.asterwake.android|@nxnative_saves|-"
 
 # GameHub Lite and GameNative (Windows PC games through Wine): saves inside each app's
 # Wine prefixes in its private folder. GameHub Lite keeps them in

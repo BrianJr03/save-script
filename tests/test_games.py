@@ -556,6 +556,7 @@ def test_eden_groups_a_title_across_users(device):
 ANDROID_DATA = f"{MEDIA}/Android/data"
 PEANUTS = f"{ANDROID_DATA}/dev.nxnative.android.peanuts/files"
 BANANA = f"{ANDROID_DATA}/dev.bananative.android/files"
+ASTER = f"{ANDROID_DATA}/dev.asterwake.android/files"
 EDEN_FILES = f"{ANDROID_DATA}/dev.eden.eden_emulator.nightly/files"
 SMASH, BAYO, BAYO2, MK8D, ARCEUS, POKOPIA, NONE = (
     "01006A800016E000", "010076F0049A2000", "01007960049A0000", "0100152000022000", "01001F5010DFA000",
@@ -661,6 +662,30 @@ def test_switch_name_lookup_is_cached_per_run(device):
     assert switch_names(device) == {SMASH: "Super Smash Bros. Ultimate", BAYO: "Bayonetta", NONE: "-"}
     # Three titles looked up, the game folder searched once.
     assert len([c for c in device.shim_calls() if c.startswith("find ") and "/ROMs/switch" in c]) == 1
+
+
+def test_asterwake_names_from_its_own_packs_and_units_stay_apart_from_banana(device):
+    """Asterwake (#103) is built on Banana Native: the same title id in both apps is two
+    units, one per app, and a game only Asterwake has is named from Asterwake's pack.tsv."""
+    dk, mk = "040074A01BF12000", "0400C3F00006E000"
+    example(device, "bananative,asterwake")
+    for files in (BANANA, ASTER):
+        put(device, f"{files}/saves/{dk}/save.bin", "dk")
+        put(device, f"{files}/saves/{dk}.work/save.bin", "dk")
+        put(device, f"{files}/saves/{dk}.lock", "")
+    put(device, f"{ASTER}/packs/{dk}/pack.tsv", pack_tsv(dk, "Donkey Kong Bananza"))
+    put(device, f"{ASTER}/readiness-{dk}.txt", "ready")
+    put(device, f"{ASTER}/saves/{mk}/save.bin", "mk")
+    put(device, f"{BANANA}/packs/{mk}/pack.tsv", pack_tsv(mk, "Mario Kart World"))
+    put(device, f"{MEDIA}/ROMs/switch2/{dk}-work/x.bin", "not a save")
+    rows = run_games(device)
+    banana, aster = units(rows, "bananative"), units(rows, "asterwake")
+    assert set(banana) == {(dk, "save")}
+    assert set(aster) == {(dk, "save"), (mk, "save")}
+    assert banana[dk, "save"]["name"] == aster[dk, "save"]["name"] == "Donkey Kong Bananza"
+    assert aster[mk, "save"]["name"] == "Mario Kart World"
+    assert banana[dk, "save"]["path"].startswith(f"{BANANA}/saves/")
+    assert aster[dk, "save"]["path"].startswith(f"{ASTER}/saves/")
 
 
 # ---- several emulators, sorting ---------------------------------------------------------------

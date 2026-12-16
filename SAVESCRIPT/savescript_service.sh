@@ -189,25 +189,31 @@ stop_watcher() {
 # record, or the conf's own copy of a "# new emulators" line (a conf copied from that
 # example, whose user deleted the emulator). So no emulator the user removed, before or
 # after this, comes back. Their EMU_ and EXCLUDE_ lines go at the end, under a comment and
-# the record, and their ids at the end of ENABLED unless ENABLED is empty (all). Every
-# other line stays byte for byte. Written to a copy of the file (same owner and mode),
-# then renamed over it. No savescript.conf: nothing to do.
+# the record, and their ids at the end of ENABLED unless ENABLED is empty (all). Ids on a
+# "# new emulators off in <version>: <ids>" line are added the same way (and known the same
+# way) but left out of ENABLED, so they stay off until the user turns them on; with an
+# empty ENABLED (all) they are on anyway. Every other line stays byte for byte. Written to
+# a copy of the file (same owner and mode), then renamed over it. No savescript.conf:
+# nothing to do.
 conf_add_new() {
   [ -f "$CONF" ] && [ -r "$CONF_EXAMPLE" ] || return 0
-  sed -n 's/^# new emulators in [^:]*:\(.*\)$/\1/p' "$CONF_EXAMPLE" | tr -d '\r' | tr ' ' '\n' |
-    awk 'NF && !s[$0]++' > "$W/cnew.ex"
-  sed -n 's/^# savescript added:\(.*\)$/\1/p; s/^# new emulators in [^:]*:\(.*\)$/\1/p' "$CONF" |
+  # cnew.ex: "<id> on" or "<id> off", in the example's order, each id once.
+  sed -n 's/^# new emulators in [^:]*:\(.*\)$/on \1/p; s/^# new emulators off in [^:]*:\(.*\)$/off \1/p' \
+    "$CONF_EXAMPLE" | tr -d '\r' | awk '{ for (i = 2; i <= NF; i++) if (!s[$i]++) print $i, $1 }' > "$W/cnew.ex"
+  sed -n 's/^# savescript added:\(.*\)$/\1/p; s/^# new emulators \(off \)\{0,1\}in [^:]*:\(.*\)$/\2/p' "$CONF" |
     tr -d '\r' | tr ' ' '\n' > "$W/cnew.had"
   sed -n "s/^[ $TAB]*#\{0,1\}[ $TAB]*EMU_\([A-Za-z0-9._-]*\)[ $TAB]*=.*/\1/p" "$CONF" >> "$W/cnew.had"
-  add=
-  while IFS= read -r ci; do
+  add=; on=; off=
+  while read -r ci cf; do
     valid_id "$ci" && ! grep -qxF -- "$ci" "$W/cnew.had" &&
-      grep -q "^[ $TAB]*EMU_$ci[ $TAB]*=" "$CONF_EXAMPLE" && add="${add:+$add }$ci"
+      grep -q "^[ $TAB]*EMU_$ci[ $TAB]*=" "$CONF_EXAMPLE" || continue
+    add="${add:+$add }$ci"
+    if [ "$cf" = off ]; then off="${off:+$off }$ci"; else on="${on:+$on }$ci"; fi
   done < "$W/cnew.ex"
   [ -n "$add" ] || return 0
   if grep -q "$(printf '\r')\$" "$CONF"; then cr=$(printf '\r'); else cr=; fi
   # The ENABLED line the script reads (the last one) gets the new ids at its end.
-  awk -v add="$add" '
+  awk -v add="$on" '
     FNR == NR { if ($0 ~ /^[ \t]*ENABLED[ \t]*=/) last = FNR; next }
     FNR == last {
       line = $0; e = ""; if (sub(/\r$/, "", line)) e = "\r"
@@ -220,7 +226,7 @@ conf_add_new() {
         if (v ~ /^#/) { rest = v; v = "" } else if (match(v, /[ \t]+#/)) { rest = substr(v, RSTART); v = substr(v, 1, RSTART - 1) }
         while (v ~ /[ \t]$/) { rest = substr(v, length(v)) rest; v = substr(v, 1, length(v) - 1) }
       }
-      if (v != "") {
+      if (v != "" && add != "") {
         split(v, have, /[, ]+/); for (k in have) got[have[k]] = 1
         m = split(add, a, " "); for (k = 1; k <= m; k++) if (!(a[k] in got)) v = v "," a[k]
         $0 = pre q v q rest e
@@ -231,10 +237,16 @@ conf_add_new() {
   [ -s "$CONF" ] && [ -n "$(tail -c 1 "$CONF")" ] && printf '%s\n' "$cr" >> "$W/cnew.conf"
   {
     printf '%s\n' "$cr"
-    printf '%s\n' "# Added by SaveScript $VERSION start: emulators an update brought, turned on but$cr"
-    printf '%s\n' "# backing up nothing until you choose their games. Delete an EMU_ line to drop one;$cr"
+    if [ -n "$on" ]; then
+      printf '%s\n' "# Added by SaveScript $VERSION start: emulators an update brought, turned on but$cr"
+      printf '%s\n' "# backing up nothing until you choose their games. Delete an EMU_ line to drop one;$cr"
+    else
+      printf '%s\n' "# Added by SaveScript $VERSION start: emulators an update brought, turned off (not$cr"
+      printf '%s\n' "# in ENABLED) until you turn them on. Delete an EMU_ line to drop one;$cr"
+    fi
     printf '%s\n' "# the next line keeps it from being added again.$cr"
     printf '%s\n' "# savescript added: $add$cr"
+    [ -n "$on" ] && [ -n "$off" ] && printf '%s\n' "# Turned off (not in ENABLED) until you turn them on: $off$cr"
     for ci in $add; do
       for ck in EMU EXCLUDE; do
         [ $ck = EXCLUDE ] && grep -q "^[ $TAB]*EXCLUDE_$ci[ $TAB]*=" "$CONF" && continue
@@ -244,7 +256,7 @@ conf_add_new() {
   } >> "$W/cnew.conf"
   ctmp=$CONF.new.$$
   if cp -p "$CONF" "$ctmp" 2>/dev/null && cat "$W/cnew.conf" > "$ctmp" && mv -f "$ctmp" "$CONF"; then
-    log "config: added $add"
+    log "config: added $add${off:+ (off: $off)}"
     pick_conf; load_conf
   else
     rm -f "$ctmp"

@@ -273,7 +273,7 @@ sb_res_retroarch_saves() { sbr_retroarch_dir "$1" savefile_directory saves; }
 
 sb_res_retroarch_states() { sbr_retroarch_dir "$1" savestate_directory states; }
 
-# ---- Peanuts Native, Banana Native: Android/data/<pkg>/files/saves ---------
+# ---- Peanuts Native, Banana Native, Asterwake: Android/data/<pkg>/files/saves
 # Each game's save is saves/<title id> (seen on the user's Thor). The <name>.lock
 # files beside them aren't data and are left out. The games (.nup files in
 # ROMs/switch*), the apps' packs and anything else in files/ are never listed.
@@ -832,7 +832,7 @@ sb_games_memcards() {
   sbr_games_shared "$2" "${SB_ROOT:-}$3"
 }
 
-# ---- Peanuts Native, Banana Native ----
+# ---- Peanuts Native, Banana Native, Asterwake ----
 # saves/<title id> (16 hex digits), <title id>_device (a game's device save) and
 # their .work folders (the working copies the app swaps into them on a commit) are
 # one unit keyed by the title id, the game's own folder first. Anything else in the

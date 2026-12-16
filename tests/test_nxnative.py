@@ -1,4 +1,4 @@
-"""Peanuts Native and Banana Native (#60): saves in Android/data/<pkg>/files/saves, one folder
+"""Peanuts Native, Banana Native (#60) and Asterwake (#103): saves in Android/data/<pkg>/files/saves, one folder
 per title id, with <tid>_device and the .work copies the app swaps in on a commit. The tree
 below mirrors the one on the user's Thor."""
 import os
@@ -10,8 +10,10 @@ import pytest
 DEST = "/data/media/0/SaveBackups"
 PN_PKG = "dev.nxnative.android.peanuts"
 BN_PKG = "dev.bananative.android"
+AW_PKG = "dev.asterwake.android"
 PN = f"/data/media/0/Android/data/{PN_PKG}/files"
 BN = f"/data/media/0/Android/data/{BN_PKG}/files"
+AW = f"/data/media/0/Android/data/{AW_PKG}/files"
 MK8 = "0100152000022000"
 WONDER = "010015100B514000"
 MK8_FILES = {
@@ -45,7 +47,8 @@ def games_lines(device):
     return [line.split("\t") for line in text.splitlines()]
 
 
-@pytest.mark.parametrize("emu,pkg,files", [("peanuts", PN_PKG, PN), ("bananative", BN_PKG, BN)])
+@pytest.mark.parametrize("emu,pkg,files", [("peanuts", PN_PKG, PN), ("bananative", BN_PKG, BN),
+                                           ("asterwake", AW_PKG, AW)])
 def test_listing_has_one_unit_per_game_with_its_name(device, emu, pkg, files):
     peanuts(device, "", emu, pkg, files)
     assert device.run("games", emu).returncode == 0, device.log()
@@ -125,9 +128,12 @@ def test_other_emulators_keep_their_work_folders(device):
     assert " work other " not in device.log()
 
 
-def test_example_enables_both(device):
+def test_example_enables_peanuts_and_banana_but_not_asterwake(device):
     text = open(os.path.join(device.here, "savescript.conf.example")).read()
     enabled = re.search(r"^ENABLED=(.*)$", text, re.M).group(1).split(",")
     assert "peanuts" in enabled and "bananative" in enabled
+    assert "asterwake" not in enabled
     assert f'EMU_peanuts="{PN_PKG}|@nxnative_saves|-"' in text
     assert f'EMU_bananative="{BN_PKG}|@nxnative_saves|-"' in text
+    assert f'EMU_asterwake="{AW_PKG}|@nxnative_saves|-"' in text
+    assert re.search(r"^# new emulators off in 0\.1\.10: asterwake$", text, re.M)
