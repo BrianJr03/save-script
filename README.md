@@ -442,9 +442,11 @@ then writes `DEST/_apps/<package>/<id>/` (id `YYYY-MM-DD_HHMMSS`):
   survive storage that can't hold them (an exFAT SD card).
 - `GAMEFILES skip` (the default) also leaves out the games installed inside GameHub Lite
   and GameNative: Steam game installs, games in a Wine prefix's `Program Files`, and
-  GameNative's Linux runtime and Proton files. Saves, settings, Steam's `userdata`, each
-  prefix's `users`, `ProgramData` and `windows` folders and Wine's own `Program Files`
-  folders are kept. The full list is `APPEXCL` at the top of `savescript_appbackup.sh`.
+  GameNative's Linux runtime and Proton files. It leaves out the game packs of Peanuts
+  Native, Banana Native and Asterwake too (`files/packs`, rebuilt by the app from the
+  `.nup` game files). Saves, settings, Steam's `userdata`, each prefix's `users`,
+  `ProgramData` and `windows` folders and Wine's own `Program Files` folders are kept.
+  The full list is `APPEXCL` at the top of `savescript_appbackup.sh`.
   `GAMEFILES keep` backs up everything.
 - Refused: ThorSM itself, system apps, apps that aren't installed and apps that share
   their user id with other apps (`shared_uid` in the app list).
