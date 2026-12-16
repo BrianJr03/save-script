@@ -439,9 +439,9 @@ apply_restore() {
   done < "$W/plan"
 }
 
-# Peanuts and Banana Native (@nxnative_saves) write a game's save in <tid>.work and swap
-# it into <tid> on a commit. So that a .work from before can't win over the restored
-# <tid>, each restored <tid> (and <tid>_device) folder that has a .work gets a fresh one:
+# Peanuts, Banana Native and Asterwake (@nxnative_saves) write a game's save in <tid>.work
+# and swap it into <tid> on a commit. So that a .work from before can't win over the
+# restored <tid>, each restored <tid> (and <tid>_device) folder that has a .work gets a fresh one:
 # a copy of the folder made beside it (with its label), then renamed into place. The
 # old one is in the pre-restore snapshot. -> WORKS (how many), WHY when a link stopped it.
 refresh_work_copies() {

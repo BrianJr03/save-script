@@ -447,8 +447,8 @@ games_clean_name() {
 # games_switch_name <title id> prints a Switch game's name, or nothing. Switch saves only
 # carry the title id (Eden's, and the native ports' saves/<title id>), so it is looked up
 # in, first match wins:
-#   1. Peanuts Native's and Banana Native's packs/<title id>/pack.tsv ("name" line), then
-#      Peanuts' ctl/library.json;
+#   1. Peanuts Native's, Banana Native's and Asterwake's packs/<title id>/pack.tsv ("name"
+#      line), then Peanuts' ctl/library.json;
 #   2. game files named with "[<title id>]" in the game folders of Eden (and Citron,
 #      Sudachi, yuzu): config/config.ini [UI] Paths\gamedirs\<n>\path (content:// tree
 #      URIs decoded) and deep_scan. A base game's file ("...000]") wins over an update's
@@ -457,7 +457,7 @@ games_clean_name() {
 # Eden's own game list is kept in its private shared_prefs, which hasn't been seen on a
 # device, so it isn't read. Read only; the table is built once per run in $W/switch_names
 # (title id, then the name as a printf format).
-GAMES_NX_PKGS="dev.nxnative.android.peanuts dev.bananative.android"
+GAMES_NX_PKGS="dev.nxnative.android.peanuts dev.bananative.android dev.asterwake.android"
 GAMES_EDEN_PKGS="dev.eden.eden_emulator dev.eden.eden_emulator.nightly org.citron.citron_emu org.sudachi.sudachi_emu org.yuzu.yuzu_emu"
 
 games_switch_name() {

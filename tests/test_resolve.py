@@ -384,6 +384,7 @@ ENABLED = (
     "retroarch,ppsspp,ppssppduo,ppsspp_free,dolphin,duckstation,aethersx2,"
     "azahar,azaharplus,melonds,eden,eden_nightly,peanuts,bananative,gamehub_lite,gamenative,droiddeck"
 )
+OFF_BY_DEFAULT = ("asterwake",)
 
 
 def conf_lines(commented=False):
@@ -398,7 +399,9 @@ def conf_lines(commented=False):
 
 def test_enabled_ids_have_lines():
     lines = conf_lines()
-    assert sorted(lines) == sorted(ENABLED.split(","))
+    assert sorted(lines) == sorted(ENABLED.split(",") + list(OFF_BY_DEFAULT))
+    enabled = re.search(r"^ENABLED=(.*)$", CONF.read_text(), re.M).group(1).split(",")
+    assert enabled == ENABLED.split(",")
 
 
 def test_every_spec_is_valid_and_resolvers_exist():

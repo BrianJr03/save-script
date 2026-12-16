@@ -32,8 +32,10 @@ you choose its games. Your existing snapshots are kept and pruned as usual.
 **New emulators in an update:** when you copy your `savescript.conf` into a newer version's
 folder (ThorSM does this), `start` adds the `EMU_` lines of emulators that are new in that
 version's `savescript.conf.example` (Peanuts Native and Banana Native in 0.1.4, GameHub Lite
-and GameNative in 0.1.5) at the end of
-your `savescript.conf`, and their ids to `ENABLED` unless `ENABLED` is empty. They back up
+and GameNative in 0.1.5, Asterwake in 0.1.10) at the end of
+your `savescript.conf`, and their ids to `ENABLED` unless `ENABLED` is empty. An emulator
+that is off by default (Asterwake, on a `# new emulators off in <version>:` line) is added
+but left out of `ENABLED`; turn it on in ThorSM or add it to `ENABLED` yourself. They back up
 nothing until you choose their games. The log says `config: added <ids>`. Every other line
 stays as it was. A `# savescript added: <ids>` line records what was added, so an emulator
 whose line you delete (or comment out) is never added again, and an emulator you deleted
@@ -115,8 +117,8 @@ separated:
 - `bytes` is the total size of the game's files, `modified` the newest one's time, `path`
   its main save folder or file, `name` its title (UTF-8) where SaveScript can read one: the
   Wii save banner, the GameCube save comment, the 3DS extdata icon, PSP `PARAM.SFO`, the
-  file name for RetroArch and melonDS, and for Switch games the name Peanuts Native or Banana
-  Native has for that title id, or a game file named with `[<title id>]` in Eden's game
+  file name for RetroArch and melonDS, and for Switch games the name Peanuts Native, Banana
+  Native or Asterwake has for that title id, or a game file named with `[<title id>]` in Eden's game
   folders (an update's file names its base game). Japanese GameCube saves, PS2 cards and
   Switch games found in neither show `-`.
 
@@ -271,8 +273,8 @@ were added after the snapshot, and games the snapshot doesn't have, are left alo
    SELinux label of the folder they go into (`chcon`, or `restorecon` when `chcon` is
    missing); replaced files keep their permissions. On an SD card (exFAT) there are no
    owners or labels, so this step is skipped.
-5. Peanuts Native and Banana Native only: they write a game's save in a `<title id>.work`
-   copy and swap it in on a commit. So that an old `.work` can't win over the restored
+5. Peanuts Native, Banana Native and Asterwake only: they write a game's save in a
+   `<title id>.work` copy and swap it in on a commit. So that an old `.work` can't win over the restored
    save, each restored game's `.work` folder is replaced by a copy of the restored save
    (`work <emu> refreshed <n> .work folders`). The old one is in the pre-restore snapshot.
 
@@ -554,8 +556,8 @@ Every 5 seconds the watcher checks each enabled emulator. It counts an emulator 
 once Android has kept one of its processes in the foreground or visible on the second
 screen (an `oom_score_adj` of `OPEN_ADJ` or less, default 100) on `OPEN_CHECKS` checks in a
 row (default 2). Its processes are the app's own and any named `<package>:<name>`: Peanuts
-Native and Banana Native run the game in `<package>:game` while the app's own process
-waits in the background. An emulator woken in the background for a moment, for example
+Native, Banana Native and Asterwake run the game in `<package>:game` while the app's own
+process waits in the background. An emulator woken in the background for a moment, for example
 when the system file picker lists its folders, doesn't count. An open emulator stays open
 while one of its processes has an `oom_score_adj` below `CLOSE_ADJ` (default 200), and
 counts as closed once none has or they are gone. After
