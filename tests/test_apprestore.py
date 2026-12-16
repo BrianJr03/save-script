@@ -12,8 +12,8 @@ import tarfile
 
 import pytest
 
-from test_apps import (DEST, GH, GH_CODE, PERMS, SIG, ZA, ZA_CODE, app_device, backups, dump, gamehub, members,
-                       progress, request, za_files)
+from test_apps import (DEST, GH, GH_CODE, PERMS, SIG, SWITCH_PORTS, TID, ZA, ZA_CODE, app_device, backups, dump,
+                       gamehub, members, progress, request, switch_port, za_files)
 
 NEW_UID = 10170
 LABEL = f"u:object_r:app_data_file:s0:c{NEW_UID - 10000},c256,c512,c768"
@@ -345,6 +345,25 @@ def test_restore_keeps_installed_games_the_backup_left_out(device):
     for f in skip:
         assert os.path.isfile(device.dev("/" + f)), f
     assert "; kept " in device.status()["state"] and dot_dirs(device, GH) == []
+
+
+def test_restore_keeps_the_live_switch_packs(device):
+    pkg = SWITCH_PORTS[1]
+    code = f"/data/app/~~S1==/{pkg}-T2=="
+    bid = backed_up(device, pkg, code, files=lambda dev: switch_port(dev, pkg))
+    skip = [f"data/media/0/Android/data/{pkg}/files/packs/{TID}/{n}" for n in ("pack.tsv", "main.orig.bin")]
+    uid_map(device, f"/data/data/{pkg}", os.getuid())
+    uid_map(device, f"/data/media/0/Android/data/{pkg}", os.getuid())
+    on_install(device, pkg, uid=os.getuid(), code=code)
+    device.put(f"/data/media/0/Android/data/{pkg}/files/settings.json", "changed")
+    for f in skip:
+        device.put("/" + f, "live")
+    r = restore(device, bid, pkg)
+    assert r.returncode == 0, device.log()
+    assert device.read(device.dev(f"/data/media/0/Android/data/{pkg}/files/settings.json")) == "x"
+    for f in skip:
+        assert device.read(device.dev("/" + f)) == "live", f
+    assert dot_dirs(device, pkg) == []
 
 
 def test_restore_needs_free_space_and_reports_permissions(device):

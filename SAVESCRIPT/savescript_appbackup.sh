@@ -50,6 +50,8 @@
 #     both keep home/, where the prefixes are), games in a prefix's Program Files, and
 #     Steam game installs (Steam/steamapps; where GameNative puts them wasn't seen on the
 #     Thor, so each likely place is listed).
+#   Peanuts Native, Banana Native and Asterwake: the recompiled game packs (files/packs
+#     in Android/data), rebuilt by the app from the .nup game files.
 APP_WINE_KEEP='Common Files|Internet Explorer|Windows Media Player|Windows NT|Steam'
 APPEXCL="gamehub.lite	data	files/Steam/steamapps/common	-
 gamehub.lite	data	files/Steam/steamapps/downloading	-
@@ -64,7 +66,10 @@ app.gamenative	data	files/imagefs_shared/home/*/.wine/drive_c/Program Files (x86
 app.gamenative	data	files/imagefs_shared/home/*/.wine/drive_c/Program Files*/Steam/steamapps	-
 app.gamenative	data	Steam/steamapps/common	-
 app.gamenative	data	files/Steam/steamapps/common	-
-app.gamenative	ext	files/Steam/steamapps/common	-"
+app.gamenative	ext	files/Steam/steamapps/common	-
+dev.nxnative.android.peanuts	ext	files/packs	-
+dev.bananative.android	ext	files/packs	-
+dev.asterwake.android	ext	files/packs	-"
 
 APP_POLL=${SB_APP_POLL:-1}
 

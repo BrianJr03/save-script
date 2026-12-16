@@ -5,6 +5,8 @@ import socket
 import subprocess
 import tarfile
 
+import pytest
+
 from harness import SHELL
 from test_games import VERSION
 
@@ -295,6 +297,35 @@ def test_gamefiles_keep_backs_up_everything(device):
     [bid] = backups(device, GH)
     assert members(device, GH, bid, "data.tar.gz") == sorted(keep + skip)
     assert meta(device, GH, bid)[0]["gamefiles"] == "keep"
+
+
+SWITCH_PORTS = ("dev.nxnative.android.peanuts", "dev.bananative.android", "dev.asterwake.android")
+TID = "0100A3D008C5C000"
+
+
+def switch_port(device, pkg):
+    """A Switch port: saves and settings kept, the recompiled game packs left out."""
+    app_device(device, pkg, f"/data/app/~~S1==/{pkg}-T2==")
+    e = f"/data/media/0/Android/data/{pkg}/files"
+    keep = [f"{e}/saves/{TID}/save.bin", f"{e}/settings.json", f"/data/data/{pkg}/shared_prefs/p.xml"]
+    skip = [f"{e}/packs/{TID}/pack.tsv", f"{e}/packs/{TID}/main.orig.bin"]
+    for f in keep + skip:
+        device.put(f, "x")
+    return [f[1:] for f in keep], [f[1:] for f in skip]
+
+
+@pytest.mark.parametrize("pkg", SWITCH_PORTS)
+def test_gamefiles_skip_leaves_switch_packs_out(device, pkg):
+    keep, skip = switch_port(device, pkg)
+    request(device, f"APP\t{pkg}\n")
+    assert device.run("appbackup", "request").returncode == 0, device.log()
+    [bid] = backups(device, pkg)
+    got = members(device, pkg, bid, "data.tar.gz") + members(device, pkg, bid, "ext.tar.gz")
+    assert sorted(got) == sorted(keep)
+    request(device, f"APP\t{pkg}\nGAMEFILES\tkeep\n")
+    assert device.run("appbackup", "request").returncode == 0, device.log()
+    [new] = [b for b in backups(device, pkg) if b != bid]
+    assert sorted(skip) == [m for m in members(device, pkg, new, "ext.tar.gz") if "/packs/" in m]
 
 
 def test_appbackup_refusals(device):
