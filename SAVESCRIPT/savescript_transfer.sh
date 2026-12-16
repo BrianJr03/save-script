@@ -35,9 +35,10 @@
 # its id isn't a dated one):
 #   - as=<emu> an app whose EMU_ line is the same but for its package (Eden -> Eden
 #     Nightly, PPSSPP Gold -> PPSSPP): each path part that is the exporter's package
-#     becomes this app's. PC apps (@wine_saves) and the native Switch ports
-#     (@nxnative_saves: Peanuts, Banana Native, Asterwake) never map, not even Banana
-#     Native and Asterwake: a PC game goes to another app with "move".
+#     becomes this app's. PC apps (@wine_saves) never map: a PC game goes to another app
+#     with "move". The native Switch ports (@nxnative_saves) map only between the Switch 2
+#     ports in TR_NX2_PKGS (Banana Native and Asterwake, which keep the same files for a
+#     title id); Peanuts (Switch 1) and any other one only as the same app.
 #   - Eden-family Switch saves (a saves path ending in nand/user/save): the profile user id
 #     in nand/user/save/0000000000000000/<user id>/ becomes this device's. With several
 #     profiles one must be chosen (profile=). The device's profiles are the ones in
@@ -348,8 +349,15 @@ tr_norm() {
     print o }'
 }
 
+# The Switch 2 ports whose saves go into each other (see the top).
+TR_NX2_PKGS="dev.bananative.android dev.asterwake.android"
+
+# True when package $1 is in TR_NX2_PKGS.
+tr_nx2() { case " $TR_NX2_PKGS " in *" $1 "*) return 0 ;; esac; return 1; }
+
 # True when emulator $1 here can take the snapshot: the exporter's app under its id, or
-# an app whose EMU_ line is the exporter's but for the package. PC apps and native Switch ports only as the same app.
+# an app whose EMU_ line is the exporter's but for the package. PC apps only as the same
+# app; native Switch ports as the same app or between the TR_NX2_PKGS ports.
 tr_related() {
   emu_spec "$1" || return 1
   # The same app under the same id: its folders may be set up differently here, which the
@@ -360,7 +368,11 @@ tr_related() {
   else
     [ "$1" = "$TR_SEMU" ] || return 1
   fi
-  case $SAVES_SPEC in @wine_saves|@nxnative_saves) [ "$PKG" = "$spkg" ] || return 1 ;; esac
+  [ "$PKG" = "$spkg" ] && return 0
+  case $SAVES_SPEC in
+    @wine_saves) return 1 ;;
+    @nxnative_saves) tr_nx2 "$PKG" && tr_nx2 "$spkg" || return 1 ;;
+  esac
   return 0
 }
 
