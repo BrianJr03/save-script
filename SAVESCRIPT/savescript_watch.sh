@@ -12,7 +12,8 @@
 # (Android gives a content provider or a broadcast its caller's adj for a moment) never
 # counts. SETTLE seconds after a close it runs
 # "savescript_ctl.sh now <emu> close" (then "sync <id> close" for its save sync groups,
-# and for a pending group once both apps are closed); while an emulator stays open it runs
+# and "sync <id> close retry" for a pending group once its target is out of the foreground
+# and neither app has a close snapshot due); while an emulator stays open it runs
 # "now <emu> interval" every INTERVAL minutes. An emulator being restored is left alone.
 #
 # It only ever runs and sources the copies in /data/local/tmp/savescript ("start" puts

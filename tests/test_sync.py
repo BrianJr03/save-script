@@ -215,11 +215,13 @@ def test_target_open_then_retry(linked):
     assert nx.run("now", "bananative", "close").returncode == 0
     assert nx.run("sync", "g1", "close").returncode == 0
     assert tree_md5(nx, AW_PKG) == aw and nx.snaps("asterwake") == presyncs
-    assert ledger(nx)["STATE"] == ["pending", "open"]
+    assert ledger(nx)["STATE"] == ["pending", "open", "asterwake"]
     assert len(re.findall(r" skip sync g1 asterwake open$", nx.log(), re.M)) == 1
-    # Still open: no second log line.
+    # Still open: a retry logs nothing, another close snapshot logs a line again (A19).
+    assert nx.run("sync", "g1", "close", "retry").returncode == 0
+    assert len(re.findall(r" skip sync g1 asterwake open$", nx.log(), re.M)) == 1
     assert nx.run("sync", "g1", "close").returncode == 0
-    assert len(re.findall(r" skip sync g1 asterwake open$", nx.log(), re.M)) == 1
+    assert len(re.findall(r" skip sync g1 asterwake open$", nx.log(), re.M)) == 2
     assert "am force-stop" not in "\n".join(nx.shim_calls())
     nx.gone(AW_PKG)
     assert nx.run("sync", "g1", "close").returncode == 0, nx.log()
@@ -234,7 +236,7 @@ def test_restoring_target_is_pending(linked):
     aw = tree_md5(nx, AW_PKG)
     assert nx.run("sync", "g1", "close").returncode == 0
     assert tree_md5(nx, AW_PKG) == aw
-    assert ledger(nx)["STATE"] == ["pending", "open"]
+    assert ledger(nx)["STATE"] == ["pending", "open", "asterwake"]
 
 
 def test_conflict_holds(linked):
@@ -407,7 +409,7 @@ def test_watcher_retries_a_pending_group_after_a_restart(linked):
     nx.run("now", "bananative", "close")
     is_open(nx, AW_PKG, AW_PID)
     nx.run("sync", "g1", "close")
-    assert ledger(nx)["STATE"] == ["pending", "open"]
+    assert ledger(nx)["STATE"] == ["pending", "open", "asterwake"]
     nx.gone(AW_PKG)
     start(nx)
     assert nx.wait_log(rf" sync g1 {TID} bananative -> asterwake pre=", count=2), nx.log()
@@ -708,7 +710,7 @@ def test_target_opened_during_the_copy_is_pending(linked):
     aw = tree_md5(nx, AW_PKG)
     assert nx.run("sync", "g1", "close").returncode == 0, nx.log()
     assert tree_md5(nx, AW_PKG) == aw
-    assert ledger(nx)["STATE"] == ["pending", "open"]
+    assert ledger(nx)["STATE"] == ["pending", "open", "asterwake"]
 
 
 def test_undo_of_the_first_link_empties_the_game(linked):
