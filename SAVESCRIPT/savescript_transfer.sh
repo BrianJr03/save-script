@@ -38,7 +38,8 @@
 #     becomes this app's. PC apps (@wine_saves) never map: a PC game goes to another app
 #     with "move". The native Switch ports (@nxnative_saves) map only between the Switch 2
 #     ports in TR_NX2_PKGS (Banana Native and Asterwake, which keep the same files for a
-#     title id); Peanuts (Switch 1) and any other one only as the same app.
+#     title id; savescript_title.sh, with the path rewrite TR_RW_AWK); Peanuts (Switch 1)
+#     and any other one only as the same app.
 #   - Eden-family Switch saves (a saves path ending in nand/user/save): the profile user id
 #     in nand/user/save/0000000000000000/<user id>/ becomes this device's. With several
 #     profiles one must be chosen (profile=). The device's profiles are the ones in
@@ -352,12 +353,6 @@ tr_norm() {
     print o }'
 }
 
-# The Switch 2 ports whose saves go into each other (see the top).
-TR_NX2_PKGS="dev.bananative.android dev.asterwake.android"
-
-# True when package $1 is in TR_NX2_PKGS.
-tr_nx2() { case " $TR_NX2_PKGS " in *" $1 "*) return 0 ;; esac; return 1; }
-
 # True when emulator $1 here can take the snapshot: the exporter's app under its id, or
 # an app whose EMU_ line is the exporter's but for the package. PC apps only as the same
 # app; native Switch ports as the same app or between the TR_NX2_PKGS ports.
@@ -551,18 +546,6 @@ tr_check() {
   check_manifest "$meta" || { tr_refuse damaged "snapshot damaged ($WHY)"; return; }
   return 0
 }
-
-# The path rewrite (see the top): rw(p) of a path relative to the root.
-TR_RW_AWK='function rw(p,  n, a, i, o) {
-    n = split(p, a, "/"); o = ""
-    for (i = 1; i <= n; i++) {
-      if (sp != dp && a[i] == sp) a[i] = dp
-      else if (uid != "" && i > 4 && a[i - 4] == "nand" && a[i - 3] == "user" && a[i - 2] == "save" &&
-               a[i - 1] == z && length(a[i]) == 32 && toupper(a[i]) ~ /^[0-9A-F]+$/ && a[i] !~ /^0+$/) a[i] = uid
-      o = o (i > 1 ? "/" : "") a[i]
-    }
-    return o
-  }'
 
 # Puts the staged tree at this device's paths when the package or the profile differs ->
 # TR_RW (0|1), SRC, $W/newmf (the manifest at the new paths).

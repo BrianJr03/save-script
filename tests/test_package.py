@@ -48,7 +48,7 @@ def test_ci_zip_check_lists_every_script():
     for f in ("savescript_ctl.sh", "savescript_resolve.sh", "savescript_restore.sh",
               "savescript_service.sh", "savescript_watch.sh", "savescript_games.sh", "savescript_move.sh",
               "savescript_transfer.sh", "savescript_apps.sh", "savescript_appbackup.sh",
-              "savescript_apprestore.sh", "savescript_progress.sh", "savescript_sync.sh"):
+              "savescript_apprestore.sh", "savescript_progress.sh", "savescript_title.sh", "savescript_sync.sh"):
         assert f in ci, f
 
 
@@ -106,3 +106,9 @@ def test_sync_lib_ships_in_the_package():
     # No default groups: an upgrade adds none.
     conf = open(os.path.join(PACKAGE, "savescript.conf.example")).read()
     assert not re.search(r"^SYNC_[a-z0-9]+=", conf, re.M)
+
+
+def test_title_lib_ships_in_the_package():
+    text = open(os.path.join(PACKAGE, "savescript_title.sh"), newline="").read()
+    assert "\r" not in text
+    assert "restore_title()" in text and "title_hash()" in text and "tr_nx2()" in text
