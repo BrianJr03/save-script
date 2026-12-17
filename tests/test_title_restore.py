@@ -1,0 +1,248 @@
+"""One game's save put back into either Switch 2 port (#111): restore_title and title_hash
+in savescript_title.sh, the primitives save sync calls. They are library functions, so the
+tests source savescript_ctl.sh with SAVESCRIPT_LIB=1 and call them, as the watcher does."""
+import os
+import re
+import subprocess
+
+import pytest
+
+from harness import SHELL
+from test_transfer_nx2 import AW_LABEL, AW_PKG, AW_UID, BN_PKG, DK, DK_FILES, PN_PKG, asterwake_owner, conf, saves
+from test_transfer import device_at
+
+OTHER = "0100ABCD12345000"
+
+
+def call(device, line):
+    """Runs one shell line with the libraries loaded; -> (rc, stdout, TITLE_WHY, TITLE_FILES)."""
+    script = ('SAVESCRIPT_LIB=1 . ./savescript_ctl.sh; set_code "$(pwd)"; set_here "$(pwd)"; '
+              'mkdir -p "$R$RUN"; W=$R$RUN/work.$$; mkdir -p "$W"; : > "$W/excl"; load_conf; detect_tools; '
+              '. ./savescript_restore.sh && . ./savescript_title.sh || exit 9; '
+              f'{line}; rc=$?; echo "why=$TITLE_WHY"; echo "files=$TITLE_FILES"; rm -rf "$W"; exit $rc')
+    r = subprocess.run([SHELL, "-c", script], cwd=device.here, env=device.env(), capture_output=True, text=True,
+                       timeout=60)
+    out = r.stdout.splitlines()
+    why = next((x[4:] for x in out if x.startswith("why=")), "")
+    files = next((x[6:] for x in out if x.startswith("files=")), "")
+    rest = [x for x in out if not x.startswith(("why=", "files="))]
+    return r.returncode, rest, why, files
+
+
+def put_game(device, pkg, tid, text, extra=()):
+    for rel in DK_FILES:
+        for folder in (tid, tid + ".work"):
+            device.put(f"{saves(pkg)}/{folder}/{rel}", f"{text} {rel}")
+    device.put(f"{saves(pkg)}/{tid}_device/dev.sav", f"{text} device")
+    device.put(f"{saves(pkg)}/{tid}.lock", "")
+    for rel in extra:
+        device.put(f"{saves(pkg)}/{tid}/{rel}", f"{text} {rel}")
+
+
+def tree(root):
+    out = {}
+    for d, _, fs in os.walk(root):
+        for name in fs:
+            p = os.path.join(d, name)
+            out[os.path.relpath(p, root)] = open(p).read()
+    return out
+
+
+def stamp(root):
+    return {p: os.stat(os.path.join(root, p)).st_mtime_ns for p in tree(root)}
+
+
+@pytest.fixture
+def d(tmp_path):
+    dev = device_at(tmp_path, "d", conf(f"{DK}|{OTHER}"))
+    for pkg in (PN_PKG, BN_PKG, AW_PKG):
+        os.makedirs(dev.dev(saves(pkg)), exist_ok=True)
+    return dev
+
+
+def snap(device, emu):
+    assert device.run("now", emu).returncode == 0, device.log()
+    return device.snaps(emu)[-1]
+
+
+@pytest.mark.parametrize("src,spkg,dst,dpkg", [("bananative", BN_PKG, "asterwake", AW_PKG),
+                                               ("asterwake", AW_PKG, "bananative", BN_PKG)])
+def test_only_the_one_title_changes_both_ways(d, src, spkg, dst, dpkg):
+    put_game(d, spkg, DK, f"from {src}")
+    put_game(d, spkg, OTHER, f"{src} other game")
+    sid = snap(d, src)
+    put_game(d, dpkg, DK, f"{dst}'s own", extra=("0/only_here.sav",))
+    d.put(f"{saves(dpkg)}/{DK}.work/0/stale.tmp", "stale")
+    put_game(d, dpkg, OTHER, f"{dst} other game")
+    other_before = tree(d.dev(f"{saves(dpkg)}/{OTHER}"))
+    other_times = stamp(d.dev(saves(dpkg)) + f"/{OTHER}")
+    src_before = tree(d.dev(saves(spkg)))
+    dst_snaps = d.snaps(dst)
+
+    rc, _, why, files = call(d, f"restore_title {src} {sid} {dst} {DK}")
+    assert rc == 0, (why, d.log())
+    assert files == str(len(DK_FILES) + 1)
+    game = d.dev(f"{saves(dpkg)}/{DK}")
+    want = {rel: f"from {src} {rel}" for rel in DK_FILES}
+    # A file only the target has stays (restore never deletes; the caller's snapshot has it).
+    assert tree(game) == dict(want, **{"0/only_here.sav": f"{dst}'s own 0/only_here.sav"})
+    assert tree(game + "_device") == {"dev.sav": f"from {src} device"}
+    # .work is rebuilt from the restored folder; the stale file is gone.
+    assert tree(game + ".work") == tree(game)
+    # The other game, the source app and the lock are untouched; no snapshot was taken.
+    assert tree(d.dev(f"{saves(dpkg)}/{OTHER}")) == other_before
+    assert stamp(d.dev(saves(dpkg)) + f"/{OTHER}") == other_times
+    assert tree(d.dev(saves(spkg))) == src_before
+    assert os.path.exists(d.dev(f"{saves(dpkg)}/{DK}.lock"))
+    assert d.snaps(dst) == dst_snaps
+    assert not [n for n in os.listdir(d.dev(saves(dpkg))) if ".work." in n or ".restore." in n]
+    assert not [n for n in os.listdir(d.dev("/data/local/tmp/savescript")) if n.startswith(("stage.", "title."))]
+    assert not [c for c in d.shim_calls() if c.startswith("am ")]
+
+
+@pytest.mark.parametrize("emu,pkg", [("bananative", BN_PKG), ("asterwake", AW_PKG)])
+def test_same_app_puts_back_one_title(d, emu, pkg):
+    """Per-title undo: one game back from the app's own snapshot, others left as they are now."""
+    put_game(d, pkg, DK, "before")
+    put_game(d, pkg, OTHER, "other before")
+    sid = snap(d, emu)
+    put_game(d, pkg, DK, "after")
+    put_game(d, pkg, OTHER, "other after")
+    rc, _, why, files = call(d, f"restore_title {emu} {sid} {emu} {DK}")
+    assert rc == 0, (why, d.log())
+    assert files == str(len(DK_FILES) + 1)
+    game = d.dev(f"{saves(pkg)}/{DK}")
+    assert tree(game) == {rel: f"before {rel}" for rel in DK_FILES}
+    assert tree(game + "_device") == {"dev.sav": "before device"}
+    assert tree(game + ".work") == tree(game)
+    assert tree(d.dev(f"{saves(pkg)}/{OTHER}")) == {rel: f"other after {rel}" for rel in DK_FILES}
+    assert hash_of(d, emu, "live") == hash_of(d, emu, sid)
+
+
+def test_title_missing_in_the_target_is_made(d):
+    put_game(d, BN_PKG, DK, "from bananative")
+    sid = snap(d, "bananative")
+    rc, _, why, _ = call(d, f"restore_title bananative {sid} asterwake {DK}")
+    assert rc == 0, why
+    game = d.dev(f"{saves(AW_PKG)}/{DK}")
+    assert tree(game) == {rel: f"from bananative {rel}" for rel in DK_FILES}
+    # No .work existed, so none is made: the app makes its own.
+    assert not os.path.exists(game + ".work")
+
+
+def test_owner_and_label_are_the_targets(d):
+    put_game(d, BN_PKG, DK, "from bananative")
+    sid = snap(d, "bananative")
+    put_game(d, AW_PKG, DK, "asterwake's own")
+    asterwake_owner(d)
+    rc, _, why, _ = call(d, f"restore_title bananative {sid} asterwake {DK}")
+    assert rc == 0, why
+    game = d.dev(f"{saves(AW_PKG)}/{DK}")
+    calls = d.shim_calls()
+    for rel in DK_FILES:
+        assert f"chown {AW_UID}:{AW_UID} {game}/{rel}" in calls, calls
+        assert f"chcon {AW_LABEL} {game}/{rel}" in calls, calls
+    assert not [c for c in calls if c.startswith(("chown ", "chcon ")) and BN_PKG in c]
+    assert any(re.fullmatch(rf"chcon -R {re.escape(AW_LABEL)} {re.escape(game)}\.work\.restore\.\d+", c) for c in calls)
+    assert re.search(r" owner asterwake fixed=\d+ skipped=0 label=chcon$", d.log(), re.M)
+
+
+@pytest.mark.parametrize("src,dst", [("peanuts", "bananative"), ("bananative", "peanuts"),
+                                     ("peanuts", "asterwake"), ("asterwake", "peanuts")])
+def test_peanuts_is_refused(d, src, dst):
+    spkg = {"peanuts": PN_PKG, "bananative": BN_PKG, "asterwake": AW_PKG}
+    put_game(d, spkg[src], DK, f"from {src}")
+    sid = snap(d, src)
+    put_game(d, spkg[dst], DK, f"{dst}'s own")
+    before = tree(d.dev(saves(spkg[dst])))
+    rc, _, why, _ = call(d, f"restore_title {src} {sid} {dst} {DK}")
+    assert rc == 1
+    assert "is not a Switch 2 port" in why
+    assert tree(d.dev(saves(spkg[dst]))) == before
+
+
+@pytest.mark.parametrize("args,why", [
+    ("bananative nope asterwake " + DK, "no snapshot nope of bananative"),
+    ("bananative {sid} asterwake 0100", "'0100' is not a title id"),
+    ("bananative {sid} asterwake 0100FFFF00000000", "has no save of 0100FFFF00000000"),
+    ("bananative {sid} nothere " + DK, "no usable EMU_nothere line"),
+])
+def test_bad_requests_change_nothing(d, args, why):
+    put_game(d, BN_PKG, DK, "from bananative")
+    sid = snap(d, "bananative")
+    put_game(d, AW_PKG, DK, "asterwake's own")
+    before = tree(d.dev(saves(AW_PKG)))
+    rc, _, got, _ = call(d, "restore_title " + args.format(sid=sid))
+    assert rc == 1 and why in got, got
+    assert tree(d.dev(saves(AW_PKG))) == before
+
+
+def test_a_damaged_snapshot_changes_nothing(d):
+    d.no_tar()
+    put_game(d, BN_PKG, DK, "from bananative")
+    sid = snap(d, "bananative")
+    d.put(f"/data/media/0/SaveBackups/bananative/{sid}/{saves(BN_PKG)[1:]}/{DK}/config.sav", "tampered")
+    put_game(d, AW_PKG, DK, "asterwake's own")
+    before = tree(d.dev(saves(AW_PKG)))
+    rc, _, why, _ = call(d, f"restore_title bananative {sid} asterwake {DK}")
+    assert rc == 1 and why.startswith("snapshot damaged"), why
+    assert tree(d.dev(saves(AW_PKG))) == before
+
+
+def test_target_never_opened_is_refused(tmp_path):
+    dev = device_at(tmp_path, "n", conf(DK))
+    put_game(dev, BN_PKG, DK, "from bananative")
+    sid = snap(dev, "bananative")
+    rc, _, why, _ = call(dev, f"restore_title bananative {sid} asterwake {DK}")
+    assert rc == 1 and "open asterwake once first" in why
+    assert not os.path.exists(dev.dev(saves(AW_PKG)))
+
+
+def hash_of(device, emu, which, key=DK):
+    rc, out, _, _ = call(device, f"title_hash {emu} {which} {key}")
+    assert rc == 0 and len(out) == 1, out
+    return out[0]
+
+
+def test_title_hash_is_stable_and_follows_the_save(d):
+    put_game(d, BN_PKG, DK, "from bananative")
+    put_game(d, BN_PKG, OTHER, "other")
+    sid = snap(d, "bananative")
+    live = hash_of(d, "bananative", "live")
+    assert live != "-" and re.fullmatch(r"[0-9a-f]+", live)
+    assert hash_of(d, "bananative", "live") == live
+    assert hash_of(d, "bananative", sid) == live
+    # Another game, the .work copy and the lock don't count.
+    d.put(f"{saves(BN_PKG)}/{OTHER}/0/progress.sav", "changed")
+    d.put(f"{saves(BN_PKG)}/{DK}.work/0/progress.sav", "mid-commit")
+    assert hash_of(d, "bananative", "live") == live
+    # A changed file in the game or its device save does.
+    d.put(f"{saves(BN_PKG)}/{DK}/0/progress.sav", "more progress")
+    changed = hash_of(d, "bananative", "live")
+    assert changed != live
+    d.put(f"{saves(BN_PKG)}/{DK}_device/dev.sav", "new device save")
+    assert hash_of(d, "bananative", "live") not in (live, changed)
+    assert hash_of(d, "bananative", sid) == live
+
+
+def test_title_hash_matches_across_the_pair_after_restore(d):
+    put_game(d, BN_PKG, DK, "from bananative")
+    sid = snap(d, "bananative")
+    put_game(d, AW_PKG, DK, "asterwake's own")
+    assert hash_of(d, "asterwake", "live") != hash_of(d, "bananative", sid)
+    rc, _, why, _ = call(d, f"restore_title bananative {sid} asterwake {DK}")
+    assert rc == 0, why
+    assert hash_of(d, "asterwake", "live") == hash_of(d, "bananative", sid) == hash_of(d, "bananative", "live")
+
+
+def test_title_hash_without_the_title_is_a_dash(d):
+    put_game(d, BN_PKG, DK, "from bananative")
+    sid = snap(d, "bananative")
+    assert hash_of(d, "asterwake", "live") == "-"
+    assert hash_of(d, "bananative", sid, OTHER) == "-"
+
+
+@pytest.mark.parametrize("args", ["peanuts live " + DK, "bananative live 0100", "bananative nope " + DK])
+def test_title_hash_refuses_bad_arguments(d, args):
+    rc, out, _, _ = call(d, "title_hash " + args)
+    assert rc == 1 and out == []
