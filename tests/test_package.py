@@ -29,7 +29,7 @@ def test_conf_example_has_emulator_marker_and_general_keys():
     text = open(os.path.join(PACKAGE, "savescript.conf.example")).read()
     assert "# --- emulators (see docs/emulators.md) ---" in text
     for key in ("DEST", "STATES", "KEEP", "KEEP_DAILY", "APP_KEEP", "INTERVAL", "SETTLE", "OPEN_ADJ", "OPEN_CHECKS",
-                "CLOSE_ADJ", "AUTOSTART", "ENABLED", "SYNC", "SYNC_KEEP_DAYS"):
+                "CLOSE_ADJ", "AUTOSTART", "ENABLED", "SYNC", "SYNC_KEEP_DAYS", "SYNC_NOTIFY"):
         assert re.search(rf"^{key}=", text, re.M), key
 
 
@@ -48,7 +48,7 @@ def test_ci_zip_check_lists_every_script():
     for f in ("savescript_ctl.sh", "savescript_resolve.sh", "savescript_restore.sh",
               "savescript_service.sh", "savescript_watch.sh", "savescript_games.sh", "savescript_move.sh",
               "savescript_transfer.sh", "savescript_apps.sh", "savescript_appbackup.sh",
-              "savescript_apprestore.sh", "savescript_progress.sh", "savescript_title.sh", "savescript_sync.sh"):
+              "savescript_apprestore.sh", "savescript_progress.sh", "savescript_title.sh", "savescript_sync.sh", "savescript_notify.sh"):
         assert f in ci, f
 
 
@@ -112,3 +112,11 @@ def test_title_lib_ships_in_the_package():
     text = open(os.path.join(PACKAGE, "savescript_title.sh"), newline="").read()
     assert "\r" not in text
     assert "restore_title()" in text and "title_hash()" in text and "tr_nx2()" in text
+
+
+def test_notify_lib_ships_in_the_package():
+    text = open(os.path.join(PACKAGE, "savescript_notify.sh"), newline="").read()
+    assert "\r" not in text
+    assert "ss_notify()" in text and "ss_notify_cancel()" in text and "sync_game_name()" in text
+    service = open(os.path.join(PACKAGE, "savescript_service.sh")).read()
+    assert re.search(r"^RUN_FILES=.*savescript_notify\.sh", service, re.M)

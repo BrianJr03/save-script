@@ -93,6 +93,7 @@ LOCK_WAIT=${SB_LOCK_WAIT:-30}
 PRE_KEEP_DAYS=30
 SAY_LAST=
 PROG_ON=0
+[ -r "$CODE/savescript_notify.sh" ] && . "$CODE/savescript_notify.sh"
 
 # Progress (savescript_progress.sh) replaces these when it is loaded; the watcher's
 # snapshots write none.
@@ -214,6 +215,7 @@ load_conf() {
   # whether games Steam Cloud keeps are backed up too.
   PC_MAX_MB=$(conf_int PC_MAX_MB 50)
   PC_STEAM_CLOUD=$(conf_get PC_STEAM_CLOUD); [ "$PC_STEAM_CLOUD" = skip ] || PC_STEAM_CLOUD=backup
+  SYNC_NOTIFY=$(conf_int SYNC_NOTIFY 1); [ "$SYNC_NOTIFY" = 0 ] || SYNC_NOTIFY=1
 }
 
 # Every emulator id that has an EMU_ line.
