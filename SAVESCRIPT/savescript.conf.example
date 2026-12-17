@@ -52,6 +52,10 @@ CLOSE_ADJ=200
 # the last "autostart on" or "autostart off".
 AUTOSTART=
 
+# 1 = show an Android notification when a save sync starts, waits for the other app to
+# close, is done, or is held (both apps have different progress). 0 = no notifications.
+SYNC_NOTIFY=1
+
 # The emulators to back up, by id, separated by commas. Empty = every EMU_ line below,
 # including the ones that are off by default (Asterwake). A commented-out EMU_ line is not
 # used even when its id is listed here.

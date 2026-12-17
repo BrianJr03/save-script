@@ -4,7 +4,7 @@ The tests run the shipped script unchanged against a fake device tree:
   - SB_ROOT points at a temporary folder; the script puts it in front of every absolute
     path (/data, /sdcard, /storage, /proc).
   - A folder of PATH shims stands in for Android tools (am, dumpsys, pidof, getprop, pm,
-    chown, chcon, restorecon, input). Each shim logs its call to shims.log.
+    chown, chcon, restorecon, input, cmd). Each shim logs its call to shims.log.
   - The script folder (the one the launchers live in) is a copy of SAVESCRIPT/.
 
 The shell comes from SAVESCRIPT_SHELL, else mksh, else dash, else sh.
@@ -23,12 +23,14 @@ REAL_TAR = shutil.which("tar")
 REAL_LS = shutil.which("ls")
 REAL_CHMOD = shutil.which("chmod")
 
-SHIM_NAMES = ("am", "dumpsys", "pidof", "getprop", "chown", "chmod", "chcon", "restorecon", "input", "pm", "ps")
+SHIM_NAMES = ("am", "dumpsys", "pidof", "getprop", "chown", "chmod", "chcon", "restorecon", "input", "pm", "ps", "cmd")
 
 # dumpsys package <p> prints $SB_ROOT/../dumpsys/<p>.full as it is, else "versionName=<v>"
 # from $SB_ROOT/../dumpsys/<p>, if that file exists. dumpsys diskstats prints
 # $SB_ROOT/../dumpsys/diskstats.
 SHIM_BODY = {
+    # cmd fails the way Android's does when $SB_ROOT/../cmd_fail exists.
+    "cmd": 'if [ -e "$SB_ROOT/../cmd_fail" ]; then echo "Error occurred. Check logcat for details." >&2; exit 255; fi\n',
     "dumpsys": 'if [ "$1" = diskstats ]; then cat "$SB_ROOT/../dumpsys/diskstats" 2>/dev/null; exit 0; fi\n'
                'if [ "$1" = package ] && [ -r "$SB_ROOT/../dumpsys/$2.full" ]; then cat "$SB_ROOT/../dumpsys/$2.full"; exit 0; fi\n'
                'if [ "$1" = package ] && [ -r "$SB_ROOT/../dumpsys/$2" ]; then\n'
@@ -232,6 +234,14 @@ exec "{REAL_TAR}" "$@"
             f.writelines(f"{uid} {pid} {name}\n" for pid, name in procs)
         if stay:
             open(os.path.join(d, package + ".stay"), "w").close()
+
+    def cmd_calls(self):
+        """Each cmd call's arguments, joined by spaces as shims.log has them."""
+        return [line[4:] for line in self.shim_calls() if line.startswith("cmd ")]
+
+    def cmd_fails(self):
+        """cmd fails from now on."""
+        open(os.path.join(self.tmp, "cmd_fail"), "w").close()
 
     def uninstalled(self, package):
         """pm no longer lists package."""
