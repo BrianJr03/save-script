@@ -708,3 +708,15 @@ def test_target_opened_during_the_copy_is_pending(linked):
     assert nx.run("sync", "g1", "close").returncode == 0, nx.log()
     assert tree_md5(nx, AW_PKG) == aw
     assert ledger(nx)["STATE"] == ["pending", "open"]
+
+
+def test_undo_of_the_first_link_empties_the_game(linked):
+    nx = linked
+    # Asterwake had no save of the game before the link.
+    assert request(nx, "undo").returncode == 0, (nx.log(), sync_txt(nx))
+    folder = nx.dev(f"{saves(AW_PKG)}/{TID}")
+    assert not os.path.exists(folder) or not any(files for _, _, files in os.walk(folder))
+    assert progress(nx, AW_PKG, OTHER) == "aw-other progress"
+    assert progress(nx, BN_PKG) == "bn1 progress"
+    assert re.search(rf" sync g1 {TID} undo asterwake pre=\S+ files=0$", nx.log(), re.M)
+    assert ledger(nx)["STATE"] == ["conflict", "undo"]
