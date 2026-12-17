@@ -117,6 +117,7 @@ def test_title_lib_ships_in_the_package():
 def test_notify_lib_ships_in_the_package():
     text = open(os.path.join(PACKAGE, "savescript_notify.sh"), newline="").read()
     assert "\r" not in text
-    assert "ss_notify()" in text and "ss_notify_cancel()" in text and "sync_game_name()" in text
+    assert "ss_toast()" in text and "sync_notify()" in text and "sync_game_name()" in text
+    assert "cmd notification" not in text.split("\n\n", 1)[1]
     service = open(os.path.join(PACKAGE, "savescript_service.sh")).read()
     assert re.search(r"^RUN_FILES=.*savescript_notify\.sh", service, re.M)
