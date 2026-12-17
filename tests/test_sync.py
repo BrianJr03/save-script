@@ -754,7 +754,7 @@ def assert_held(device, bn):
     assert tree_md5(device, BN_PKG) == bn
     assert ledger(device)["STATE"] == ["conflict", "shrink"]
     assert re.search(rf" warn sync g1 {TID} shrink$", device.log(), re.M)
-    assert "different progress in both apps" in posts(device)[-1]
+    assert "Asterwake looks smaller than in Banana Native, so nothing was copied" in posts(device)[-1]
 
 
 def test_fresh_save_keeps_the_other_folder_and_copies(nx):

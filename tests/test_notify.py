@@ -95,6 +95,16 @@ def test_sync_notify_messages(device):
     ]
 
 
+def test_sync_notify_shrink(device):
+    games(device, [("GAME", "asterwake", "0100ABCD12345000", "save", "10", "1700000000", "/x", "Super Game")])
+    r = notify(device, "sync_notify shrink g1 asterwake bananative 0100ABCD12345000")
+    assert r.stdout.strip() == "rc=0"
+    assert device.cmd_calls() == [
+        "notification post -S bigtext -- savescript_sync_g1 Super Game in Asterwake looks smaller than in Banana Native,"
+        " so nothing was copied. Choose in ThorSM.",
+    ]
+
+
 def test_sync_notify_error_replaces_on_the_same_tag(device):
     games(device, [("GAME", "bananative", "0100ABCD12345000", "save", "10", "1700000000", "/x", "Super Game")])
     r = notify(device, "sync_notify start g1 bananative asterwake 0100ABCD12345000; "

@@ -221,7 +221,7 @@ sy_open() {
 
 # ---- notifications (sync_notify in savescript_notify.sh, #113; none without it) ----
 
-# $1 start|pending|done|conflict|error, for SY_ID SY_SRC SY_DST SY_K. SY_NOTED: a start
+# $1 start|pending|done|conflict|shrink|error, for SY_ID SY_SRC SY_DST SY_K. SY_NOTED: a start
 # or pending was posted, so a failure after it posts error.
 sy_note() {
   case $1 in start|pending) SY_NOTED=1 ;; esac
@@ -382,12 +382,12 @@ sy_close_locked() {
   sy_error "$SY_WHY"
 }
 
-# $1 reason (- or shrink). $2 non-zero: the group is not linked yet (a first request), so
+# $1 reason (- or shrink, which also picks the notification). $2 non-zero: the group is not linked yet (a first request), so
 # no ledger is written.
 sy_conflict() {
   [ "${2:-0}" = 0 ] && sy_ledger_write conflict "${1:--}"
   log "warn sync $SY_ID $SY_K ${1:-conflict}"
-  sy_note conflict
+  sy_note "${1:-conflict}"
 }
 
 # Emu $1 is open: pending, logged and posted once.
