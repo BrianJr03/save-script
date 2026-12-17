@@ -56,14 +56,17 @@ title_lines() {
 # Puts the save of title <key> (saves/<key> and saves/<key>_device) from snapshot <id> of
 # <src emu> into <dst emu>, both Switch 2 ports in TR_NX2_PKGS, with the package part of
 # each path rewritten. <src emu> = <dst emu> puts one game back from the app's own
-# snapshot (no rewrite), for undo from a -presync snapshot. The whole snapshot is checked first (names,
-# types, manifest hashes), as for restore. Writes only those two folders and, where the app
-# has them, their .work copies (refresh_work_copies); other games are never touched, and
-# files in the target that the snapshot doesn't have stay. No force-stop, no pre-snapshot
-# and no lock here: the caller stops nothing that is open, takes the snapshot and holds
-# lock_snap. -> 0 done (TITLE_FILES copied), 1 refused or failed with nothing changed,
-# 2 failed after the copy began (the caller's snapshot has the files from before).
-# TITLE_WHY says why. Logs only fix_owners' "owner" line.
+# snapshot (no rewrite), for undo from a -presync snapshot. The whole snapshot is checked
+# first (names, types, manifest hashes), as for restore. Each of the two folders the
+# snapshot has becomes an exact copy: files, links and folders in it that the snapshot
+# doesn't have are removed (title_prune). A folder the snapshot doesn't have is left as it
+# is. Writes nothing else but, where the app has them, their .work copies
+# (refresh_work_copies); other games are never touched. No force-stop, no pre-snapshot
+# and no lock here: the caller stops nothing that is open, takes the snapshot (it holds
+# the removed files) and holds lock_snap. -> 0 done (TITLE_FILES copied, TITLE_REMOVED
+# removed), 1 refused or failed with nothing changed, 2 failed after the copy began (the
+# caller's snapshot has the files from before). TITLE_WHY says why. Logs only
+# fix_owners' "owner" line.
 restore_title() {
   restore_title_body "$@"
   rt_rc=$?
@@ -73,7 +76,7 @@ restore_title() {
 }
 
 restore_title_body() {
-  TITLE_WHY=; TITLE_FILES=0
+  TITLE_WHY=; TITLE_FILES=0; TITLE_REMOVED=0
   rt_semu=$1; rt_sid=$2; rt_demu=$3; rt_key=$4
   if ! valid_id "$rt_semu" || ! valid_id "$rt_sid" || ! valid_id "$rt_demu"; then
     TITLE_WHY="give two emulator ids and a snapshot id"; return 1
@@ -128,10 +131,38 @@ restore_title_body() {
 
   apply_restore || { TITLE_FILES=$RESTORED; TITLE_WHY="${WHY:+unsafe target: $WHY, }copy stopped after $RESTORED files"; return 2; }
   TITLE_FILES=$RESTORED
+  title_prune || { TITLE_WHY="${WHY:+unsafe target: $WHY, }could not remove $TITLE_GONE"; return 2; }
   fix_owners "$rt_demu"
   # refresh_work_copies finds each game folder from the save folder.
   printf '%s\n' "$rt_droot" > "$W/roots"
   refresh_work_copies || { TITLE_WHY="${WHY:+unsafe target: $WHY, }could not refresh a .work folder"; return 2; }
+  return 0
+}
+
+# Removes from each title folder in $W/roots (relative) what the staged tree $SRC doesn't
+# have there: files and links first (a link itself, never what it points to), then the
+# folders left, deepest first. find never follows a link. -> TITLE_REMOVED, else
+# TITLE_GONE names what couldn't go (WHY when a link was on the way).
+title_prune() {
+  WHY=; TITLE_GONE=
+  while IFS= read -r r; do
+    no_link_on_path "$r" || return 1
+    ( cd "$R/$r" && find . ! -type d ) 2>/dev/null | sed 's|^\./||' > "$W/tpx" || return 1
+    while IFS= read -r f; do
+      [ -f "$SRC/$r/$f" ] && [ ! -L "$R/$r/$f" ] && continue
+      case $f in */*) tp_up=$r/${f%/*} ;; *) tp_up=$r ;; esac
+      no_link_on_path "$tp_up" || return 1
+      rm -f "$R/$r/$f" 2>/dev/null || { TITLE_GONE=/$r/$f; return 1; }
+      TITLE_REMOVED=$((TITLE_REMOVED + 1))
+    done < "$W/tpx"
+    ( cd "$R/$r" && find . -depth -type d ) 2>/dev/null | sed 's|^\./||; /^\.$/d' > "$W/tpx"
+    while IFS= read -r f; do
+      [ -d "$SRC/$r/$f" ] && continue
+      no_link_on_path "$r/$f" || return 1
+      rmdir "$R/$r/$f" 2>/dev/null || { TITLE_GONE=/$r/$f; return 1; }
+      TITLE_REMOVED=$((TITLE_REMOVED + 1))
+    done < "$W/tpx"
+  done < "$W/roots"
   return 0
 }
 
