@@ -112,7 +112,7 @@ sy_ledger_read() {
   while IFS="$TAB" read -r f1 f2 f3 f4 f5; do
     case $f1 in
       MEMBER)
-        case $f4 in ''|*[!0-9A-Za-z-]*) f4=- ;; esac
+        case $f4 in -) ;; ''|*[!0-9A-Za-z]*) f4=unreadable ;; esac
         [ "$f3" = "$SY_K" ] || continue
         if [ "$f2" = "$SY_A" ]; then SY_HA=$f4; elif [ "$f2" = "$SY_B" ]; then SY_HB=$f4; fi ;;
       LAST)
@@ -141,6 +141,49 @@ sy_ledger_write() {
   [ $rc_ = 0 ] || { rm -f "$SY_LED.tmp" 2>/dev/null; log "error sync ${SY_LED##*/} cannot write the ledger"; }
   SY_ST=$1; SY_SR=${2:--}
   return $rc_
+}
+
+# $1 state, $2 reason: only the STATE line of SY_LED, as the file is now (A13: without
+# the lock, the hashes may have changed since they were read).
+sy_ledger_state() {
+  [ -f "$SY_LED" ] || return 1
+  awk -v s="$1" -v r="${2:--}" '$1 == "STATE" { next } { print } END { print "STATE\t" s "\t" r }' "$SY_LED" > "$SY_LED.tmp" 2>/dev/null &&
+    mv -f "$SY_LED.tmp" "$SY_LED" 2>/dev/null || { rm -f "$SY_LED.tmp" 2>/dev/null; return 1; }
+  SY_ST=$1; SY_SR=${2:--}
+}
+
+# $1 why: STATE error (hashes kept), logged once per reason, error posted after a start
+# or pending.
+sy_error() {
+  SY_WHY=$1
+  [ "$SY_ST $SY_SR" = "error $1" ] || log "error sync $SY_ID $1"
+  sy_ledger_write error "$1"
+  sy_note_error
+  return 1
+}
+
+# True when EXCLUDE_<emu> can leave files of SY_K out (A15: its hash could never match).
+sy_excluded() {
+  conf_get "EXCLUDE_$1" | tr ',' '\n' | sed "s/^[ $TAB]*//; s/[ $TAB]*$//; s|^/*||" > "$W/sy.excl"
+  while IFS= read -r sy_g; do
+    case $sy_g in "$SY_K"|"$SY_K"/*|"${SY_K}_device"|"${SY_K}_device"/*|'*'*|'?'*|'['*) return 0 ;; esac
+  done < "$W/sy.excl"
+  return 1
+}
+
+# TITLE_PRECHECK for restore_title, right before it writes (A14): the target is still
+# closed and its save is still the one measured (SY_DST_H, * = any). In a subshell with
+# its own W: restore_title's work files stay as they are. -> SY_PRE 0 ok, 3 open, 4 changed.
+sy_precheck() {
+  (
+    W=$W/precheck; rm -rf "$W"; mkdir -p "$W" || exit 1; : > "$W/excl"; TMPDIR=$W
+    sy_open "$SY_DST" && exit 3
+    [ "$SY_DST_H" = '*' ] || [ "$(sy_hash "$SY_DST" live)" = "$SY_DST_H" ] || exit 4
+    exit 0
+  )
+  SY_PRE=$?
+  rm -rf "$W/precheck"
+  return $SY_PRE
 }
 
 # ---- apps ----
@@ -193,9 +236,12 @@ sy_hash() {
 
 # Copies SY_K from SY_SRC's latest snapshot into SY_DST, with the snapshot lock held and
 # both apps closed. $1 is the reason for a fresh source snapshot (close|manual).
-# -> 0 done (ledger ok), 1 failed (SY_WHY, ledger error), 4 target opened (ledger pending).
+# -> 0 done (ledger ok), 1 failed (SY_WHY), 4 target opened, 5 target changed meanwhile.
 sy_copy() {
   emu_spec "$SY_DST" && ! not_installed "$PKG" || { SY_WHY=not-installed:$SY_DST; return 1; }
+  if sy_excluded "$SY_SRC" || sy_excluded "$SY_DST"; then SY_WHY="excluded files"; return 1; fi
+  SY_DST_H=$(sy_hash "$SY_DST" live)
+  [ "$SY_DST_H" != '?' ] || { SY_WHY=unreadable:$SY_DST; return 1; }
   # The source's latest snapshot must hold its live save: a fresh one when it doesn't.
   sy_live=$(sy_hash "$SY_SRC" live)
   case $sy_live in -) SY_WHY=no-save:$SY_SRC; return 1 ;; '?') SY_WHY=unreadable:$SY_SRC; return 1 ;; esac
@@ -220,20 +266,26 @@ sy_copy() {
   esac
   # The snapshot took a while: the user may have opened the target meanwhile.
   if sy_open "$SY_DST"; then rm -f "$MARKER"; MARKER=; return 4; fi
-  TITLE_FILES=; TITLE_WHY=
+  TITLE_FILES=; TITLE_WHY=; SY_PRE=0
+  TITLE_PRECHECK=sy_precheck
   restore_title "$SY_SRC" "$sy_sid" "$SY_DST" "$SY_K"
   sy_rc=$?
+  TITLE_PRECHECK=
   rm -f "$MARKER"; MARKER=
-  case $sy_rc in
-    0) ;;
-    1) SY_WHY="copy-refused pre=$sy_pre${TITLE_WHY:+ ($TITLE_WHY)}"; return 1 ;;
+  case $sy_rc:$SY_PRE in
+    0:*) ;;
+    *:3) return 4 ;;
+    *:4) return 5 ;;
+    1:*) SY_WHY="copy-refused pre=$sy_pre${TITLE_WHY:+ ($TITLE_WHY)}"; return 1 ;;
     *) SY_WHY="copy-failed pre=$sy_pre${TITLE_WHY:+ ($TITLE_WHY)}"; return 1 ;;
   esac
   sy_files=${TITLE_FILES:-0}
+  # A12: a hash that can't be read is never stored; the old ones stay.
   sy_dh=$(sy_hash "$SY_DST" live)
+  [ "$sy_dh" != '?' ] || { SY_WHY="unreadable:$SY_DST pre=$sy_pre"; return 1; }
   if [ "$SY_SRC" = "$SY_A" ]; then SY_HA=$sy_live; SY_HB=$sy_dh; else SY_HB=$sy_live; SY_HA=$sy_dh; fi
   SY_LT=$(date +%s); SY_LS=$SY_SRC; SY_LD=$SY_DST; SY_LP=$sy_pre
-  sy_ledger_write ok -
+  sy_ledger_write ok - || { SY_WHY="ledger-write pre=$sy_pre"; return 1; }
   log "sync $SY_ID $SY_K $SY_SRC -> $SY_DST pre=$sy_pre files=$sy_files"
   sy_note done
   prune_emu "$SY_DST" quiet
@@ -249,12 +301,15 @@ sync_close() {
   sy_scan "$W/sy.groups"
   sy_load "$SY_ID" "$W/sy.groups"
   case $? in 0) ;; 1) log "error sync $SY_ID $SY_WHY"; return 1 ;; *) return 0 ;; esac
-  sy_ledger_read "$SY_ID" || return 0
-  [ "$SY_ST $SY_SR" = "pending open" ] && SY_NOTED=1
+  [ -f "$R$DEST/_sync/$SY_ID.state" ] || return 0
   if ! lock_snap; then
-    [ "$SY_ST" = conflict ] || [ "$SY_ST $SY_SR" = "pending busy" ] || sy_ledger_write pending busy
+    # Busy: only the STATE line changes (A13), a conflict stays a conflict.
+    sy_ledger_read "$SY_ID" || return 3
+    [ "$SY_ST" = conflict ] || [ "$SY_ST $SY_SR" = "pending busy" ] || sy_ledger_state pending busy
     return 3
   fi
+  if ! sy_ledger_read "$SY_ID"; then unlock_snap; return 0; fi
+  [ "$SY_ST $SY_SR" = "pending open" ] && SY_NOTED=1
   sy_close_locked
   sy_crc=$?
   unlock_snap
@@ -262,8 +317,10 @@ sync_close() {
 }
 
 sy_close_locked() {
+  # A10: a conflict (or an undo) holds until a request with SRC settles it.
+  [ "$SY_ST" = conflict ] && return 0
   sy_la=$(sy_hash "$SY_A" live); sy_lb=$(sy_hash "$SY_B" live)
-  if [ "$sy_la" = '?' ] || [ "$sy_lb" = '?' ]; then SY_WHY=unreadable; log "error sync $SY_ID $SY_WHY"; sy_ledger_write error "$SY_WHY"; sy_note_error; return 1; fi
+  if [ "$sy_la" = '?' ] || [ "$sy_lb" = '?' ]; then sy_error unreadable; return 1; fi
   sy_ca=0; [ "$sy_la" != "$SY_HA" ] && sy_ca=1
   sy_cb=0; [ "$sy_lb" != "$SY_HB" ] && sy_cb=1
   if [ $sy_ca = 0 ] && [ $sy_cb = 0 ]; then
@@ -275,13 +332,7 @@ sy_close_locked() {
     if [ "$SY_HB" = - ]; then sy_cb=0; elif [ "$SY_HA" = - ]; then sy_ca=0; fi
   fi
   if [ $sy_ca = 1 ]; then SY_SRC=$SY_A; SY_DST=$SY_B; else SY_SRC=$SY_B; SY_DST=$SY_A; fi
-  if [ $sy_ca = 1 ] && [ $sy_cb = 1 ]; then
-    [ "$SY_ST" = conflict ] && return 0
-    sy_ledger_write conflict -
-    log "warn sync $SY_ID $SY_K conflict"
-    sy_note conflict
-    return 0
-  fi
+  if [ $sy_ca = 1 ] && [ $sy_cb = 1 ]; then sy_conflict; return 0; fi
   for sy_e in "$SY_DST" "$SY_SRC"; do
     sy_open "$sy_e" || continue
     sy_pending_open "$sy_e"
@@ -291,11 +342,15 @@ sy_close_locked() {
   case $? in
     0) return 0 ;;
     4) sy_pending_open "$SY_DST"; return 0 ;;
+    5) sy_conflict; return 0 ;;
   esac
-  log "error sync $SY_ID $SY_WHY"
-  sy_ledger_write error "$SY_WHY"
-  sy_note_error
-  return 1
+  sy_error "$SY_WHY"
+}
+
+sy_conflict() {
+  sy_ledger_write conflict -
+  log "warn sync $SY_ID $SY_K conflict"
+  sy_note conflict
 }
 
 # Emu $1 is open: pending, logged and posted once.
@@ -327,7 +382,6 @@ sync_request() {
   if [ "$sy_src" = "$SY_A" ]; then SY_SRC=$SY_A; SY_DST=$SY_B
   elif [ "$sy_src" = "$SY_B" ]; then SY_SRC=$SY_B; SY_DST=$SY_A
   else sy_fail bad-src; return 2; fi
-  sy_ledger_read "$SY_ID" || { SY_HA=-; SY_HB=-; SY_ST=; }
   for sy_e in "$SY_DST" "$SY_SRC"; do
     sy_open "$sy_e" || continue
     log "skip sync $SY_ID $sy_e open"; sy_fail open; return 1
@@ -336,13 +390,16 @@ sync_request() {
   case $(sy_hash "$SY_SRC" live) in -) sy_fail "no-save:$SY_SRC"; return 1 ;; '?') sy_fail "unreadable:$SY_SRC"; return 1 ;; esac
   if [ "$1" = plan ]; then sy_out plan; say "sync plan: $SY_ID $SY_K $SY_SRC -> $SY_DST"; return 0; fi
   lock_snap || { sy_fail busy; say "sync: another snapshot or restore is in progress"; return 3; }
-  SY_LED=$R$DEST/_sync/$SY_ID.state
+  sy_ledger_read "$SY_ID"; sy_linked=$?
+  [ $sy_linked = 0 ] || { SY_HA=-; SY_HB=-; SY_ST=; SY_SR=-; }
   sy_copy manual
   sy_crc=$?
+  [ $sy_crc = 5 ] && [ $sy_linked = 0 ] && sy_conflict
   unlock_snap
   case $sy_crc in
     0) sy_out done; say "sync: $SY_K copied from $SY_SRC to $SY_DST"; return 0 ;;
     4) log "skip sync $SY_ID $SY_DST open"; sy_note_error; sy_fail open; return 1 ;;
+    5) sy_fail conflict; return 1 ;;
   esac
   log "error sync $SY_ID $SY_WHY"
   sy_note_error
@@ -350,10 +407,10 @@ sync_request() {
   return 1
 }
 
-# UNDO 1 (A7): the group's title in LAST's target put back from LAST's -presync snapshot,
-# nothing else. No new snapshot, the ledger as it is (the next sync is then a conflict).
+# UNDO 1 (A7, A10): the group's title in LAST's target put back from LAST's -presync
+# snapshot, nothing else, even with SYNC=0. No new snapshot; the hashes stay and STATE
+# becomes "conflict undo", so closes copy nothing until a request with SRC.
 sy_undo() {
-  [ "$SYNC" = 1 ] || { sy_fail off; return 1; }
   sy_scan "$W/sy.groups"
   sy_load "$SY_ID" "$W/sy.groups"
   case $? in 0) ;; *) log "error sync $SY_ID $SY_WHY"; sy_fail "$SY_WHY"; return 1 ;; esac
@@ -365,13 +422,19 @@ sy_undo() {
   if sy_open "$SY_DST"; then log "skip sync $SY_ID $SY_DST open"; sy_fail open; return 1; fi
   if [ "$1" = plan ]; then sy_out plan; say "sync plan: $SY_ID $SY_K undo $SY_DST from $SY_LP"; return 0; fi
   lock_snap || { sy_fail busy; say "sync: another snapshot or restore is in progress"; return 3; }
+  sy_up=$SY_LP
+  if ! sy_ledger_read "$SY_ID" || [ "$SY_LP" != "$sy_up" ]; then unlock_snap; sy_fail changed; return 1; fi
   MARKER=$R$RUN/restoring.$SY_DST
   echo $$ > "$MARKER"
-  TITLE_FILES=; TITLE_WHY=
+  TITLE_FILES=; TITLE_WHY=; SY_PRE=0; SY_DST_H='*'
+  TITLE_ALLOW_EMPTY=1; TITLE_PRECHECK=sy_precheck
   restore_title "$SY_DST" "$SY_LP" "$SY_DST" "$SY_K"
   sy_crc=$?
+  TITLE_ALLOW_EMPTY=; TITLE_PRECHECK=
   rm -f "$MARKER"; MARKER=
+  if [ $sy_crc = 0 ]; then sy_ledger_write conflict undo || sy_crc=1; TITLE_WHY=${TITLE_WHY:-cannot write the ledger}; fi
   unlock_snap
+  if [ "$SY_PRE" = 3 ]; then log "skip sync $SY_ID $SY_DST open"; sy_fail open; return 1; fi
   if [ $sy_crc != 0 ]; then
     SY_WHY="undo-failed${TITLE_WHY:+ ($TITLE_WHY)}"
     log "error sync $SY_ID $SY_WHY"; sy_fail "$SY_WHY"; return 1
@@ -468,7 +531,7 @@ sy_watch_run() {
   SAVESCRIPT_WATCHER=$$ SAVESCRIPT_HERE=$HERE "$SH" "$RUND/savescript_ctl.sh" sync "$1" close < /dev/null > /dev/null 2>&1
 }
 
-# After a close snapshot of emu $1 that wrote a snapshot: each group it is in.
+# After each close snapshot of emu $1 (written or unchanged, A11): each group it is in.
 sync_watch_close() {
   [ -s "$WS/sync.groups" ] || return 0
   awk -F '\t' -v e="$1" '$2 == "valid" && ($3 == e || $4 == e) { print $1 }' "$WS/sync.groups" > "$W/sy.close"

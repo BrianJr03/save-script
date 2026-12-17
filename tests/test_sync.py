@@ -479,15 +479,23 @@ def test_undo_puts_back_only_the_title(linked):
     assert progress(nx, AW_PKG, OTHER) == "aw-other newer"
     assert progress(nx, BN_PKG) == "bn2 progress"
     assert nx.snaps("asterwake") == snaps
-    assert nx.read(nx.dev(f"{DEST}/_sync/g1.state")) == led
+    # A10: the hashes stay, the group holds as "conflict undo".
+    assert nx.read(nx.dev(f"{DEST}/_sync/g1.state")).replace("STATE\tconflict\tundo", "STATE\tok\t-") == led
+    assert ledger(nx)["STATE"] == ["conflict", "undo"]
     assert re.search(rf" sync g1 {TID} undo asterwake pre={pre} files=\d+$", nx.log(), re.M)
     assert sync_txt(nx)[0][3] == "done"
-    # A4: the target now differs from the ledger, so the next sync is a conflict.
+    assert ["GROUP", "g1", "conflict", "undo"] in sync_txt(nx)
+    # Closing either app copies nothing back, newer progress or not.
     play(nx, BN_PKG, "bn3")
-    nx.run("now", "bananative", "close")
-    nx.run("sync", "g1", "close")
-    assert ledger(nx)["STATE"] == ["conflict", "-"]
-    assert progress(nx, AW_PKG) == "aw1 progress"
+    for emu in ("asterwake", "bananative"):
+        nx.run("now", emu, "close")
+        assert nx.run("sync", "g1", "close").returncode == 0
+    assert progress(nx, AW_PKG) == "aw1 progress" and progress(nx, BN_PKG) == "bn3 progress"
+    assert ledger(nx)["STATE"] == ["conflict", "undo"]
+    # The user picks a side in ThorSM.
+    assert request(nx, "bananative").returncode == 0, nx.log()
+    assert progress(nx, AW_PKG) == "bn3 progress"
+    assert ledger(nx)["STATE"] == ["ok", "-"]
 
 
 def test_undo_refuses_an_open_target(linked):
@@ -569,3 +577,134 @@ def test_no_post_when_sync_notify_is_off(linked):
     assert nx.run("sync", "g1", "close").returncode == 0
     assert progress(nx, AW_PKG) == "bn2 progress"
     assert nx.cmd_calls()[n:] == []
+
+
+
+def test_undo_then_close_of_the_target_copies_nothing(linked):
+    nx = linked
+    play(nx, BN_PKG, "bn2")
+    nx.run("now", "bananative", "close")
+    nx.run("sync", "g1", "close")
+    assert request(nx, "undo").returncode == 0, nx.log()
+    bn, aw = tree_md5(nx, BN_PKG), tree_md5(nx, AW_PKG)
+    nx.run("now", "asterwake", "close")
+    assert nx.run("sync", "g1", "close").returncode == 0
+    assert (tree_md5(nx, BN_PKG), tree_md5(nx, AW_PKG)) == (bn, aw)
+    assert ledger(nx)["STATE"] == ["conflict", "undo"]
+
+
+def test_undo_works_with_sync_off(linked):
+    nx = linked
+    play(nx, BN_PKG, "bn2")
+    nx.run("now", "bananative", "close")
+    nx.run("sync", "g1", "close")
+    conf(nx, extra="SYNC=0\n")
+    assert request(nx, "undo").returncode == 0, (nx.log(), sync_txt(nx))
+    assert progress(nx, AW_PKG) == "bn1 progress"
+
+
+# ---- A11 to A15 ----
+
+def hold_lock(device):
+    other = str(os.getpid())
+    device.put(f"/proc/{other}/stat", "x")
+    device.put(f"{RUN}/snap.lock/pid", other + "\n")
+
+
+def test_busy_changes_only_the_state_line(linked):
+    nx = linked
+    led = nx.dev(f"{DEST}/_sync/g1.state")
+    # A request that held the lock wrote new hashes after this close's snapshot.
+    text = nx.read(led).replace(ledger(nx)["asterwake"], "abc123")
+    with open(led, "w") as f:
+        f.write(text)
+    hold_lock(nx)
+    assert nx.run("sync", "g1", "close").returncode == 3
+    lines = nx.read(led).splitlines()
+    assert [line for line in lines if not line.startswith("STATE")] == [line for line in text.splitlines() if not line.startswith("STATE")]
+    assert ledger(nx)["STATE"] == ["pending", "busy"]
+
+
+def test_busy_keeps_a_conflict(linked):
+    nx = linked
+    play(nx, BN_PKG, "bn2")
+    play(nx, AW_PKG, "aw2")
+    nx.run("sync", "g1", "close")
+    assert ledger(nx)["STATE"] == ["conflict", "-"]
+    hold_lock(nx)
+    assert nx.run("sync", "g1", "close").returncode == 3
+    assert ledger(nx)["STATE"] == ["conflict", "-"]
+
+
+def test_a_bad_stored_hash_is_a_conflict_not_an_overwrite(linked):
+    nx = linked
+    led = nx.dev(f"{DEST}/_sync/g1.state")
+    text = nx.read(led).replace(ledger(nx)["asterwake"], "?")
+    with open(led, "w") as f:
+        f.write(text)
+    play(nx, BN_PKG, "bn2")
+    aw = tree_md5(nx, AW_PKG)
+    assert nx.run("sync", "g1", "close").returncode == 0
+    assert tree_md5(nx, AW_PKG) == aw
+    assert ledger(nx)["STATE"] == ["conflict", "-"]
+    assert "?" not in nx.read(led)
+
+
+def test_excluded_files_in_the_game_fail_once(linked):
+    nx = linked
+    conf(nx, extra=f'EXCLUDE_asterwake="{TID}/cache"\n')
+    play(nx, BN_PKG, "bn2")
+    aw = tree_md5(nx, AW_PKG)
+    for _ in range(2):
+        assert nx.run("sync", "g1", "close").returncode == 1
+    assert tree_md5(nx, AW_PKG) == aw
+    assert ledger(nx)["STATE"] == ["error", "excluded files"]
+    assert len(re.findall(r" error sync g1 excluded files$", nx.log(), re.M)) == 1
+
+
+def test_watcher_syncs_after_a_close_that_skipped(linked):
+    nx = linked
+    is_open(nx, BN_PKG, BN_PID)
+    start(nx)
+    assert nx.wait_log(r" open bananative$"), nx.log()
+    play(nx, BN_PKG, "bn2")
+    # An interval snapshot already holds the final save: the close snapshot skips.
+    assert nx.run("now", "bananative", "interval").returncode == 0
+    nx.gone(BN_PKG)
+    assert nx.wait_log(r" skip bananative unchanged$"), nx.log()
+    assert nx.wait_log(rf" sync g1 {TID} bananative -> asterwake pre=", count=2), nx.log()
+    nx.run("stop")
+    assert progress(nx, AW_PKG) == "bn2 progress"
+
+
+HAS_PRECHECK = "TITLE_PRECHECK" in open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                                     "SAVESCRIPT", "savescript_title.sh")).read()
+
+
+def tar_on_unpack(device, script):
+    """A tar that runs script (sh) whenever it unpacks, then the real tar."""
+    device.shim("tar", f'case "$*" in *{RUN}/probe.*) ;; *-x*) {script} ;; esac\nexec "{REAL_TAR}" "$@"\n')
+
+
+@pytest.mark.skipif(not HAS_PRECHECK, reason="restore_title has no TITLE_PRECHECK yet (#111, A14)")
+def test_target_written_during_the_copy_is_a_conflict(linked):
+    nx = linked
+    play(nx, BN_PKG, "bn2")
+    nx.run("now", "bananative", "close")
+    tar_on_unpack(nx, f'echo late >> "{nx.dev(saves(AW_PKG))}/{TID}/0/progress.sav"')
+    assert nx.run("sync", "g1", "close").returncode == 0, nx.log()
+    assert progress(nx, AW_PKG) == "bn1 progresslate\n"
+    assert ledger(nx)["STATE"] == ["conflict", "-"]
+
+
+@pytest.mark.skipif(not HAS_PRECHECK, reason="restore_title has no TITLE_PRECHECK yet (#111, A14)")
+def test_target_opened_during_the_copy_is_pending(linked):
+    nx = linked
+    play(nx, BN_PKG, "bn2")
+    nx.run("now", "bananative", "close")
+    pids = os.path.join(nx.tmp, "pids")
+    tar_on_unpack(nx, f'mkdir -p "{pids}" "{nx.dev("/proc/" + AW_PID)}"; echo {AW_PID} > "{pids}/{AW_PKG}"; echo 0 > "{nx.dev("/proc/" + AW_PID)}/oom_score_adj"')
+    aw = tree_md5(nx, AW_PKG)
+    assert nx.run("sync", "g1", "close").returncode == 0, nx.log()
+    assert tree_md5(nx, AW_PKG) == aw
+    assert ledger(nx)["STATE"] == ["pending", "open"]

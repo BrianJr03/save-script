@@ -11,8 +11,8 @@
 # when none is, or they are all gone. A process that only wakes up in the background
 # (Android gives a content provider or a broadcast its caller's adj for a moment) never
 # counts. SETTLE seconds after a close it runs
-# "savescript_ctl.sh now <emu> close" (then "sync <id> close" for its save sync groups
-# when that wrote a snapshot, and for a pending group once both apps are closed); while an emulator stays open it runs
+# "savescript_ctl.sh now <emu> close" (then "sync <id> close" for its save sync groups,
+# and for a pending group once both apps are closed); while an emulator stays open it runs
 # "now <emu> interval" every INTERVAL minutes. An emulator being restored is left alone.
 #
 # It only ever runs and sources the copies in /data/local/tmp/savescript ("start" puts
@@ -177,11 +177,11 @@ check_emu() {
   [ -f "$s.closed" ] || return 0
   t=$(cat "$s.closed" 2>/dev/null); case $t in ''|*[!0-9]*) t=0 ;; esac
   [ $((now_s - t)) -ge "$SETTLE" ] || return 0
-  b4=$(latest_id "$e")
   snap "$e" close || return 0
   rm -f "$s.closed"
-  # A close snapshot that wrote one: the save sync groups of $e (savescript_sync.sh).
-  [ "$(latest_id "$e")" != "$b4" ] && command -v sync_watch_close > /dev/null && sync_watch_close "$e"
+  # Written or unchanged (an interval snapshot may hold the final save): the save sync
+  # groups of $e decide from their hashes (savescript_sync.sh).
+  command -v sync_watch_close > /dev/null && sync_watch_close "$e"
   return 0
 }
 
