@@ -527,7 +527,8 @@ def test_never_synced_group_in_status(nx):
 # ---- notifications (#113) ----
 
 def posts(device):
-    return [c for c in device.cmd_calls() if "savescript_sync_g1" in c]
+    """The toasts sent to the release ThorSM (#123)."""
+    return [c for c in device.am_calls() if c.startswith("broadcast ") and " -p jr.brian.thorsm " in c]
 
 
 def test_notifies_start_and_done(linked):
@@ -574,12 +575,13 @@ def test_notifies_error_after_pending(linked):
 def test_no_post_when_sync_notify_is_off(linked):
     nx = linked
     conf(nx, extra="SYNC_NOTIFY=0\n")
-    n = len(nx.cmd_calls())
+    n = len(nx.am_calls())
     play(nx, BN_PKG, "bn2")
     nx.run("now", "bananative", "close")
     assert nx.run("sync", "g1", "close").returncode == 0
     assert progress(nx, AW_PKG) == "bn2 progress"
-    assert nx.cmd_calls()[n:] == []
+    assert [c for c in nx.am_calls()[n:] if c.startswith("broadcast")] == []
+    assert nx.cmd_calls() == []
 
 
 

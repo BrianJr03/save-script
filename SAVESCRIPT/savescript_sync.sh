@@ -226,7 +226,7 @@ sy_open() {
   return 1
 }
 
-# ---- notifications (sync_notify in savescript_notify.sh, #113; none without it) ----
+# ---- messages (sync_notify in savescript_notify.sh, #113 #123; none without it) ----
 
 # $1 start|pending|done|conflict|shrink|error, for SY_ID SY_SRC SY_DST SY_K. SY_NOTED: a start
 # or pending was posted, so a failure after it posts error.

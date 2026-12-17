@@ -1,15 +1,19 @@
-# savescript_notify.sh: Android notifications for save sync (#113). Sourced by
-# savescript_ctl.sh (and so by the watcher); uses its log, HERE and SYNC_NOTIFY. POSIX sh
-# (dash, mksh, toybox).
+# savescript_notify.sh: save sync messages, shown by ThorSM as toasts (#113, #123). Sourced
+# by savescript_ctl.sh (and so by the watcher); uses its log, HERE and SYNC_NOTIFY. POSIX
+# sh (dash, mksh, toybox).
 #
-# Posts with "cmd notification post", which only root and shell may call. As root the
-# notification belongs to the "root" package (shown as Android System), in the "Shell
-# command" channel; every post has id 2020, so a post with the same tag replaces the last
-# one. Nothing here ever fails its caller: each function returns 0. The first failed post
-# of a run is logged once as "warn notify <tag> <why>"; later ones are quiet.
-# SYNC_NOTIFY=0 in the config turns every post off.
+# Android refuses "cmd notification post" from root (it posts as package "root"), so each
+# message is a broadcast to ThorSM, which shows it as a toast (contract with ThorSM #205):
+#   am broadcast -a jr.brian.thorsm.action.SCRIPT_TOAST -p <pkg> -f 0x20 --es text "<text>"
+# for each of SS_TOAST_PKGS that is installed (0x20: also to a ThorSM not started since
+# boot). One line of text per message. Nothing here ever fails its caller: each function
+# returns 0. The first failed broadcast of a run is logged once as "warn notify <why>";
+# later ones are quiet. SYNC_NOTIFY=0 in the config turns every message off.
 
+SS_TOAST_ACTION=jr.brian.thorsm.action.SCRIPT_TOAST
+SS_TOAST_PKGS="jr.brian.thorsm jr.brian.thorsm.debug"
 NOTIFY_WARNED=0
+SS_TOAST_TO=
 
 notify_warn() {
   [ "$NOTIFY_WARNED" = 1 ] && return 0
@@ -18,25 +22,32 @@ notify_warn() {
   return 0
 }
 
-# $1 tag ([A-Za-z0-9._-]), $2 title (empty = none), $3 text.
-ss_notify() {
-  [ "${SYNC_NOTIFY:-1}" = 0 ] && return 0
-  case $1 in ''|*[!A-Za-z0-9._-]*) notify_warn "${1:--} bad tag"; return 0 ;; esac
-  [ -n "$3" ] || { notify_warn "$1 no text"; return 0; }
-  command -v cmd > /dev/null 2>&1 || { notify_warn "$1 no cmd"; return 0; }
-  if [ -n "$2" ]; then
-    nout=$(cmd notification post -S bigtext -t "$2" -- "$1" "$3" 2>&1 < /dev/null)
-  else
-    nout=$(cmd notification post -S bigtext -- "$1" "$3" 2>&1 < /dev/null)
-  fi
-  nrc=$?
-  [ $nrc = 0 ] || notify_warn "$1 rc=$nrc $(printf '%s' "$nout" | head -n 1)"
-  return 0
+# The installed ThorSM packages -> SS_TOAST_TO, looked up once per run ("-" for none).
+ss_toast_to() {
+  [ -n "$SS_TOAST_TO" ] && return 0
+  SS_TOAST_TO=
+  for tp in $SS_TOAST_PKGS; do
+    case $(pm path "$tp" 2>/dev/null < /dev/null) in
+      *package:*) SS_TOAST_TO="${SS_TOAST_TO:+$SS_TOAST_TO }$tp" ;;
+    esac
+  done
+  SS_TOAST_TO=${SS_TOAST_TO:--}
 }
 
-# cmd notification has no cancel, so a tag's last post can only be replaced: this posts
-# nothing and is here so callers can say what they mean once a way exists.
-ss_notify_cancel() {
+# $1 text: one toast in each installed ThorSM. Line breaks become spaces; the text is only
+# ever passed as one argument, never evaluated.
+ss_toast() {
+  [ "${SYNC_NOTIFY:-1}" = 0 ] && return 0
+  tt=$(printf '%s' "$1" | tr '\r\n\t' '   ' 2>/dev/null) || tt=$1
+  [ -n "$tt" ] || { notify_warn "no text"; return 0; }
+  command -v am > /dev/null 2>&1 || { notify_warn "no am"; return 0; }
+  ss_toast_to
+  [ "$SS_TOAST_TO" = - ] && return 0
+  for tp in $SS_TOAST_TO; do
+    tout=$(am broadcast -a "$SS_TOAST_ACTION" -p "$tp" -f 0x20 --es text "$tt" 2>&1 < /dev/null)
+    trc=$?
+    [ $trc = 0 ] || notify_warn "$tp rc=$trc $(printf '%s' "$tout" | head -n 1)"
+  done
   return 0
 }
 
@@ -57,19 +68,19 @@ sync_app_name() {
   esac
 }
 
-# The sync notifications (contract #112), one per group, tag savescript_sync_<id>:
-# $1 start|pending|done|conflict|shrink|error, $2 group id, $3 source emu, $4 target emu, $5 game key.
+# The sync messages (contract #112): $1 start|pending|done|conflict|shrink|error, $2 group
+# id, $3 source emu, $4 target emu, $5 game key.
 sync_notify() {
   sg=$(sync_game_name "$3" "$5")
   [ "$sg" = "$5" ] && sg=$(sync_game_name "$4" "$5")
   sa=$(sync_app_name "$4")
   case $1 in
-    start) ss_notify "savescript_sync_$2" "Syncing $sg" "Wait before opening $sa" ;;
-    pending) ss_notify "savescript_sync_$2" "$sg" "Close $sa to get your latest save" ;;
-    done) ss_notify "savescript_sync_$2" "" "$sg is ready in $sa" ;;
-    conflict) ss_notify "savescript_sync_$2" "" "$sg has different progress in both apps. Choose in ThorSM." ;;
-    shrink) ss_notify "savescript_sync_$2" "" "$sg in $(sync_app_name "$3") looks smaller than in $sa, so nothing was copied. Choose in ThorSM." ;;
-    error) ss_notify "savescript_sync_$2" "" "$sg didn't sync. Open ThorSM to try again." ;;
+    start) ss_toast "Syncing $sg. Wait before opening $sa" ;;
+    pending) ss_toast "$sg. Close $sa to get your latest save" ;;
+    done) ss_toast "$sg is ready in $sa" ;;
+    conflict) ss_toast "$sg has different progress in both apps. Choose in ThorSM." ;;
+    shrink) ss_toast "$sg in $(sync_app_name "$3") looks smaller than in $sa, so nothing was copied. Choose in ThorSM." ;;
+    error) ss_toast "$sg didn't sync. Open ThorSM to try again." ;;
   esac
   return 0
 }

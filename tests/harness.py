@@ -37,10 +37,12 @@ SHIM_BODY = {
                '  echo "    versionName=$(cat "$SB_ROOT/../dumpsys/$2")"\nfi\n',
     # getprop answers from $SB_ROOT/../props/<name>, else "fake-<name>".
     "getprop": 'if [ -r "$SB_ROOT/../props/$1" ]; then cat "$SB_ROOT/../props/$1"; else echo "fake-$1"; fi\n',
+    # am fails (rc 255, a line on stderr) when $SB_ROOT/../am_fail exists.
     # am force-stop ends the fake process unless a "stubborn" file exists.
     # With a <name>.linger file the process is still there for one more pidof.
     # It also ends the package's other processes (uid_running) unless <name>.stay exists.
-    "am": 'if [ "$1" = force-stop ] && [ ! -e "$SB_ROOT/../stubborn" ] && [ ! -e "$SB_ROOT/../pids/$2.linger" ]; then\n'
+    "am": 'if [ -e "$SB_ROOT/../am_fail" ]; then echo "Error: broadcast failed" >&2; exit 255; fi\n'
+          'if [ "$1" = force-stop ] && [ ! -e "$SB_ROOT/../stubborn" ] && [ ! -e "$SB_ROOT/../pids/$2.linger" ]; then\n'
           '  rm -f "$SB_ROOT/../pids/$2"\nfi\n'
           'if [ "$1" = force-stop ] && [ ! -e "$SB_ROOT/../uidps/$2.stay" ]; then rm -f "$SB_ROOT/../uidps/$2"; fi\n',
     # chmod is real (logged like the others): the run folder's mode is checked.
@@ -238,6 +240,14 @@ exec "{REAL_TAR}" "$@"
     def cmd_calls(self):
         """Each cmd call's arguments, joined by spaces as shims.log has them."""
         return [line[4:] for line in self.shim_calls() if line.startswith("cmd ")]
+
+    def am_calls(self):
+        """Each am call's arguments, joined by spaces as shims.log has them."""
+        return [line[3:] for line in self.shim_calls() if line.startswith("am ")]
+
+    def am_fails(self):
+        """am fails from now on."""
+        open(os.path.join(self.tmp, "am_fail"), "w").close()
 
     def cmd_fails(self):
         """cmd fails from now on."""
