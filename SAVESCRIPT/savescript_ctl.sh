@@ -891,7 +891,7 @@ main() {
         need_lib savescript_move.sh move && shift && cmd_move "$@" ;;
     export|import)
       detect_tools; need_restore_lib "$1" && need_lib savescript_games.sh "$1" && GAMES_LOADED=1 &&
-        need_lib savescript_transfer.sh "$1" && c=$1 && shift && "cmd_$c" "$@" ;;
+        need_lib savescript_title.sh "$1" && need_lib savescript_transfer.sh "$1" && c=$1 && shift && "cmd_$c" "$@" ;;
     applist|appbackup|apprestore)
       detect_tools; need_restore_lib "$1" && need_lib savescript_transfer.sh "$1" &&
         need_lib savescript_apps.sh "$1" && c=$1 && shift && "cmd_$c" "$@" ;;
