@@ -271,3 +271,78 @@ def test_title_hash_without_the_title_is_a_dash(d):
 def test_title_hash_refuses_bad_arguments(d, args):
     rc, out, _, _ = call(d, "title_hash " + args)
     assert rc == 1 and out == []
+
+
+def test_allow_empty_empties_the_title_and_its_work(d):
+    """Undo of a first sync: the snapshot from before has no save of the game."""
+    put_game(d, BN_PKG, OTHER, "other")
+    sid = snap(d, "bananative")
+    put_game(d, BN_PKG, DK, "synced in", extra=("x/y/z.sav",))
+    other_before = tree(d.dev(f"{saves(BN_PKG)}/{OTHER}"))
+    rc, _, why, _ = call(d, f"restore_title bananative {sid} bananative {DK}")
+    assert rc == 1 and "has no save of" in why
+    assert tree(d.dev(f"{saves(BN_PKG)}/{DK}")) != {}
+    rc, _, why, files = call(d, f"TITLE_ALLOW_EMPTY=1; restore_title bananative {sid} bananative {DK}")
+    assert rc == 0, why
+    assert files == "0"
+    game = d.dev(f"{saves(BN_PKG)}/{DK}")
+    # The folders stay, empty, so the app finds no save rather than a missing folder.
+    for folder in (game, game + ".work", game + "_device"):
+        assert os.path.isdir(folder) and os.listdir(folder) == [], folder
+    assert os.path.exists(game + ".lock")
+    assert tree(d.dev(f"{saves(BN_PKG)}/{OTHER}")) == other_before
+    assert hash_of(d, "bananative", "live") == "-"
+
+
+def test_allow_empty_without_the_title_in_the_target_writes_nothing(d):
+    put_game(d, BN_PKG, OTHER, "other")
+    sid = snap(d, "bananative")
+    before = tree(d.dev(saves(AW_PKG)))
+    rc, _, why, _ = call(d, f"TITLE_ALLOW_EMPTY=1; restore_title bananative {sid} asterwake {DK}")
+    assert rc == 0, why
+    assert tree(d.dev(saves(AW_PKG))) == before
+    assert not os.path.exists(d.dev(f"{saves(AW_PKG)}/{DK}"))
+
+
+def test_failed_precheck_changes_nothing(d):
+    put_game(d, BN_PKG, DK, "from bananative")
+    sid = snap(d, "bananative")
+    put_game(d, AW_PKG, DK, "asterwake's own", extra=("0/extra.sav",))
+    before = tree(d.dev(saves(AW_PKG)))
+    marker = d.dev("/data/local/tmp/precheck.ran")
+    rc, _, why, _ = call(d, f'pre() {{ : > "{marker}"; return 1; }}; TITLE_PRECHECK=pre; '
+                            f"restore_title bananative {sid} asterwake {DK}")
+    assert rc == 1 and why == "precheck"
+    assert os.path.exists(marker)
+    assert tree(d.dev(saves(AW_PKG))) == before
+    assert not [c for c in d.shim_calls() if c.startswith(("chown ", "chcon ")) and saves(AW_PKG) in c]
+
+
+def test_precheck_runs_only_after_the_checks(d):
+    put_game(d, BN_PKG, DK, "from bananative")
+    sid = snap(d, "bananative")
+    marker = d.dev("/data/local/tmp/precheck.ran")
+    rc, _, why, _ = call(d, f'pre() {{ : > "{marker}"; }}; TITLE_PRECHECK=pre; '
+                            f"restore_title bananative {sid} asterwake 0100FFFF00000000")
+    assert rc == 1 and "has no save of" in why
+    assert not os.path.exists(marker)
+
+
+def test_precheck_may_hash_the_live_target(d):
+    """Sync's precheck compares the target's live hash with its ledger: title_hash reuses
+    the work files restore_title needs afterwards, so they must survive it."""
+    put_game(d, BN_PKG, DK, "from bananative")
+    sid = snap(d, "bananative")
+    put_game(d, AW_PKG, DK, "asterwake's own", extra=("0/extra.sav",))
+    put_game(d, AW_PKG, OTHER, "other")
+    other_before = tree(d.dev(f"{saves(AW_PKG)}/{OTHER}"))
+    want = hash_of(d, "asterwake", "live")
+    rc, out, why, _ = call(d, f'pre() {{ h=$(title_hash asterwake live {DK}); echo "pre=$h"; [ "$h" = {want} ]; }}; '
+                              f"TITLE_PRECHECK=pre; restore_title bananative {sid} asterwake {DK}")
+    assert rc == 0, why
+    assert out == [f"pre={want}"]
+    game = d.dev(f"{saves(AW_PKG)}/{DK}")
+    assert tree(game) == {rel: f"from bananative {rel}" for rel in DK_FILES}
+    assert tree(game + ".work") == tree(game)
+    assert tree(d.dev(f"{saves(AW_PKG)}/{OTHER}")) == other_before
+    assert hash_of(d, "asterwake", "live") == hash_of(d, "bananative", sid)

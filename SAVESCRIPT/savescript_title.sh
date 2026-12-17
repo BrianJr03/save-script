@@ -67,6 +67,10 @@ title_lines() {
 # removed), 1 refused or failed with nothing changed, 2 failed after the copy began (the
 # caller's snapshot has the files from before). TITLE_WHY says why. Logs only
 # fix_owners' "owner" line.
+# TITLE_ALLOW_EMPTY=1: a snapshot without the title empties the target's two folders
+# (kept, with their .work emptied too) instead of being refused; undo of a first sync.
+# TITLE_PRECHECK=<function>: called after every check, right before the first write;
+# non-zero refuses with nothing changed (1, TITLE_WHY "precheck"). It may use $W freely.
 restore_title() {
   restore_title_body "$@"
   rt_rc=$?
@@ -108,7 +112,11 @@ restore_title_body() {
   check_manifest "$rt_meta" || { TITLE_WHY="snapshot damaged ($WHY)"; return 1; }
 
   meta_manifest "$rt_meta" | title_lines - "$rt_sroot" "$rt_key" > "$W/tmf"
-  [ -s "$W/tmf" ] || { TITLE_WHY="snapshot $rt_sid has no save of $rt_key"; return 1; }
+  rt_empty=0
+  if [ ! -s "$W/tmf" ]; then
+    [ "$TITLE_ALLOW_EMPTY" = 1 ] || { TITLE_WHY="snapshot $rt_sid has no save of $rt_key"; return 1; }
+    rt_empty=1
+  fi
 
   # Only the title's files, moved to the target's paths in a second private folder.
   rt_xt=$R$RUN/title.$$
@@ -124,15 +132,34 @@ restore_title_body() {
 
   : > "$W/roots"
   for d in "$rt_key" "${rt_key}_device"; do
+    if [ $rt_empty = 1 ]; then
+      # Nothing to copy: the target's folders become empty ones, so the prune keeps them.
+      [ -d "$R/$rt_droot/$d" ] || [ -L "$R/$rt_droot/$d" ] || continue
+      mkdir -p "$SRC/$rt_droot/$d" || { TITLE_WHY="cannot write $RUN"; return 1; }
+    fi
     [ -d "$SRC/$rt_droot/$d" ] && printf '%s\n' "$rt_droot/$d" >> "$W/roots"
   done
-  check_tree "$SRC" || { TITLE_WHY="unsafe snapshot ($WHY)"; return 1; }
+  if [ $rt_empty = 1 ]; then
+    : > "$W/inroot"
+  else
+    check_tree "$SRC" || { TITLE_WHY="unsafe snapshot ($WHY)"; return 1; }
+  fi
   plan_restore || { TITLE_WHY="unsafe target: $WHY"; return 1; }
+  if [ -n "$TITLE_PRECHECK" ]; then
+    # The hook may run title_hash, which reuses these work files.
+    cp "$W/roots" "$W/troots" && cp "$W/plan" "$W/tplan" || { TITLE_WHY="cannot write $RUN"; return 1; }
+    "$TITLE_PRECHECK" || { TITLE_WHY=precheck; return 1; }
+    cp "$W/troots" "$W/roots" && cp "$W/tplan" "$W/plan" || { TITLE_WHY="cannot write $RUN"; return 1; }
+  fi
 
   apply_restore || { TITLE_FILES=$RESTORED; TITLE_WHY="${WHY:+unsafe target: $WHY, }copy stopped after $RESTORED files"; return 2; }
   TITLE_FILES=$RESTORED
   title_prune || { TITLE_WHY="${WHY:+unsafe target: $WHY, }could not remove $TITLE_GONE"; return 2; }
   fix_owners "$rt_demu"
+  # An emptied folder copied nothing, so it has no plan line for refresh_work_copies.
+  if [ $rt_empty = 1 ]; then
+    while IFS= read -r d; do printf 'd\t0\t%s\t%s\n' "$rt_droot" "$d" >> "$W/plan"; done < "$W/roots"
+  fi
   # refresh_work_copies finds each game folder from the save folder.
   printf '%s\n' "$rt_droot" > "$W/roots"
   refresh_work_copies || { TITLE_WHY="${WHY:+unsafe target: $WHY, }could not refresh a .work folder"; return 2; }
