@@ -71,7 +71,9 @@ def test_only_the_one_title_changes_both_ways(d, src, spkg, dst, dpkg):
     put_game(d, spkg, DK, f"from {src}")
     put_game(d, spkg, OTHER, f"{src} other game")
     sid = snap(d, src)
-    put_game(d, dpkg, DK, f"{dst}'s own", extra=("0/only_here.sav",))
+    put_game(d, dpkg, DK, f"{dst}'s own", extra=("0/only_here.sav", "slot9/deep/extra.sav"))
+    d.put(f"{saves(dpkg)}/{DK}_device/old_device.sav", "old")
+    os.makedirs(d.dev(f"{saves(dpkg)}/{DK}/empty/inner"))
     d.put(f"{saves(dpkg)}/{DK}.work/0/stale.tmp", "stale")
     put_game(d, dpkg, OTHER, f"{dst} other game")
     other_before = tree(d.dev(f"{saves(dpkg)}/{OTHER}"))
@@ -84,8 +86,9 @@ def test_only_the_one_title_changes_both_ways(d, src, spkg, dst, dpkg):
     assert files == str(len(DK_FILES) + 1)
     game = d.dev(f"{saves(dpkg)}/{DK}")
     want = {rel: f"from {src} {rel}" for rel in DK_FILES}
-    # A file only the target has stays (restore never deletes; the caller's snapshot has it).
-    assert tree(game) == dict(want, **{"0/only_here.sav": f"{dst}'s own 0/only_here.sav"})
+    # An exact copy: files and folders only the target had are gone (the caller's snapshot has them).
+    assert tree(game) == want
+    assert not os.path.exists(f"{game}/slot9") and not os.path.exists(f"{game}/empty")
     assert tree(game + "_device") == {"dev.sav": f"from {src} device"}
     # .work is rebuilt from the restored folder; the stale file is gone.
     assert tree(game + ".work") == tree(game)
@@ -106,7 +109,7 @@ def test_same_app_puts_back_one_title(d, emu, pkg):
     put_game(d, pkg, DK, "before")
     put_game(d, pkg, OTHER, "other before")
     sid = snap(d, emu)
-    put_game(d, pkg, DK, "after")
+    put_game(d, pkg, DK, "after", extra=("0/new_since.sav",))
     put_game(d, pkg, OTHER, "other after")
     rc, _, why, files = call(d, f"restore_title {emu} {sid} {emu} {DK}")
     assert rc == 0, (why, d.log())
@@ -117,6 +120,28 @@ def test_same_app_puts_back_one_title(d, emu, pkg):
     assert tree(game + ".work") == tree(game)
     assert tree(d.dev(f"{saves(pkg)}/{OTHER}")) == {rel: f"other after {rel}" for rel in DK_FILES}
     assert hash_of(d, emu, "live") == hash_of(d, emu, sid)
+
+
+def test_extras_go_but_links_are_never_followed(d, tmp_path):
+    put_game(d, BN_PKG, DK, "from bananative")
+    sid = snap(d, "bananative")
+    put_game(d, AW_PKG, DK, "asterwake's own", extra=("0/extra.sav", "x/y/z.sav"))
+    put_game(d, AW_PKG, OTHER, "other")
+    outside = tmp_path / "outside"
+    (outside / "keep").mkdir(parents=True)
+    (outside / "keep" / "precious.sav").write_text("precious")
+    (outside / "file.sav").write_text("precious file")
+    game = d.dev(f"{saves(AW_PKG)}/{DK}")
+    os.symlink(str(outside / "keep"), f"{game}/linkdir")
+    os.symlink(str(outside / "file.sav"), f"{game}/0/link.sav")
+    other_before = tree(d.dev(f"{saves(AW_PKG)}/{OTHER}"))
+    rc, _, why, _ = call(d, f"restore_title bananative {sid} asterwake {DK}")
+    assert rc == 0, why
+    assert tree(game) == {rel: f"from bananative {rel}" for rel in DK_FILES}
+    assert not os.path.lexists(f"{game}/linkdir") and not os.path.lexists(f"{game}/0/link.sav")
+    assert (outside / "keep" / "precious.sav").read_text() == "precious"
+    assert (outside / "file.sav").read_text() == "precious file"
+    assert tree(d.dev(f"{saves(AW_PKG)}/{OTHER}")) == other_before
 
 
 def test_title_missing_in_the_target_is_made(d):
