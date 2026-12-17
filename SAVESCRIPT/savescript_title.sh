@@ -58,17 +58,25 @@ title_lines() {
 # each path rewritten. <src emu> = <dst emu> puts one game back from the app's own
 # snapshot (no rewrite), for undo from a -presync snapshot. The whole snapshot is checked
 # first (names, types, manifest hashes), as for restore. Each of the two folders the
-# snapshot has becomes an exact copy: files, links and folders in it that the snapshot
-# doesn't have are removed (title_prune). A folder the snapshot doesn't have is left as it
-# is. Writes nothing else but, where the app has them, their .work copies
-# (refresh_work_copies); other games are never touched. No force-stop, no pre-snapshot
-# and no lock here: the caller stops nothing that is open, takes the snapshot (it holds
-# the removed files) and holds lock_snap. -> 0 done (TITLE_FILES copied, TITLE_REMOVED
-# removed), 1 refused or failed with nothing changed, 2 failed after the copy began (the
-# caller's snapshot has the files from before). TITLE_WHY says why. Logs only
-# fix_owners' "owner" line.
+# snapshot has gets the snapshot's files; what the target has there that the snapshot
+# doesn't is removed (title_prune), as TITLE_MODE says:
+#   keep-folders (the default between two apps, #118): each top-level folder the snapshot
+#     has becomes an exact copy, a top-level folder only the target has is kept whole
+#     (the other app may never write it, and the game needs it), top-level files and links
+#     only the target has are removed.
+#   exact (the default when <src emu> = <dst emu> or TITLE_ALLOW_EMPTY=1, i.e. undo): the
+#     whole folder becomes an exact copy.
+# A folder the snapshot doesn't have is left as it is. Writes nothing else but, where the
+# app has them, their .work copies (refresh_work_copies); other games are never touched.
+# No force-stop, no pre-snapshot and no lock here: the caller stops nothing that is open,
+# takes the snapshot (it holds the removed files) and holds lock_snap. -> 0 done
+# (TITLE_FILES copied, TITLE_REMOVED removed, TITLE_KEPT top-level folders kept), 1
+# refused or failed with nothing changed, 2 failed after the copy began (the caller's
+# snapshot has the files from before). TITLE_WHY says why. Logs only fix_owners' "owner"
+# line.
 # TITLE_ALLOW_EMPTY=1: a snapshot without the title empties the target's two folders
 # (kept, with their .work emptied too) instead of being refused; undo of a first sync.
+# TITLE_MODE=exact|keep-folders: as above; empty picks the default, anything else refuses.
 # TITLE_PRECHECK=<function>: called after every check, right before the first write;
 # non-zero refuses with nothing changed (1, TITLE_WHY "precheck"). It may use $W freely.
 restore_title() {
@@ -80,11 +88,16 @@ restore_title() {
 }
 
 restore_title_body() {
-  TITLE_WHY=; TITLE_FILES=0; TITLE_REMOVED=0
+  TITLE_WHY=; TITLE_FILES=0; TITLE_REMOVED=0; TITLE_KEPT=0
   rt_semu=$1; rt_sid=$2; rt_demu=$3; rt_key=$4
   if ! valid_id "$rt_semu" || ! valid_id "$rt_sid" || ! valid_id "$rt_demu"; then
     TITLE_WHY="give two emulator ids and a snapshot id"; return 1
   fi
+  rt_mode=$TITLE_MODE
+  if [ -z "$rt_mode" ]; then
+    if [ "$rt_semu" = "$rt_demu" ] || [ "$TITLE_ALLOW_EMPTY" = 1 ]; then rt_mode=exact; else rt_mode=keep-folders; fi
+  fi
+  case $rt_mode in exact|keep-folders) ;; *) TITLE_WHY="TITLE_MODE '$rt_mode' is not exact or keep-folders"; return 1 ;; esac
   title_key_ok "$rt_key" || { TITLE_WHY="'$rt_key' is not a title id"; return 1; }
   rt_rd=$R$DEST/$rt_semu; rt_meta=$rt_rd/$rt_sid.meta
   [ -f "$rt_meta" ] || { TITLE_WHY="no snapshot $rt_sid of $rt_semu"; return 1; }
@@ -168,8 +181,9 @@ restore_title_body() {
 
 # Removes from each title folder in $W/roots (relative) what the staged tree $SRC doesn't
 # have there: files and links first (a link itself, never what it points to), then the
-# folders left, deepest first. find never follows a link. -> TITLE_REMOVED, else
-# TITLE_GONE names what couldn't go (WHY when a link was on the way).
+# folders left, deepest first. find never follows a link. With rt_mode keep-folders, a
+# top-level folder $SRC doesn't have is kept whole (counted in TITLE_KEPT). ->
+# TITLE_REMOVED, else TITLE_GONE names what couldn't go (WHY when a link was on the way).
 title_prune() {
   WHY=; TITLE_GONE=
   while IFS= read -r r; do
@@ -177,6 +191,7 @@ title_prune() {
     ( cd "$R/$r" && find . ! -type d ) 2>/dev/null | sed 's|^\./||' > "$W/tpx" || return 1
     while IFS= read -r f; do
       [ -f "$SRC/$r/$f" ] && [ ! -L "$R/$r/$f" ] && continue
+      title_kept "$r" "$f" && continue
       case $f in */*) tp_up=$r/${f%/*} ;; *) tp_up=$r ;; esac
       no_link_on_path "$tp_up" || return 1
       rm -f "$R/$r/$f" 2>/dev/null || { TITLE_GONE=/$r/$f; return 1; }
@@ -185,12 +200,25 @@ title_prune() {
     ( cd "$R/$r" && find . -depth -type d ) 2>/dev/null | sed 's|^\./||; /^\.$/d' > "$W/tpx"
     while IFS= read -r f; do
       [ -d "$SRC/$r/$f" ] && continue
+      if title_kept "$r" "$f"; then
+        case $f in */*) ;; *) TITLE_KEPT=$((TITLE_KEPT + 1)) ;; esac
+        continue
+      fi
       no_link_on_path "$r/$f" || return 1
       rmdir "$R/$r/$f" 2>/dev/null || { TITLE_GONE=/$r/$f; return 1; }
       TITLE_REMOVED=$((TITLE_REMOVED + 1))
     done < "$W/tpx"
   done < "$W/roots"
   return 0
+}
+
+# Path $2 below title folder $1 is inside a top-level folder that $SRC doesn't have, and
+# rt_mode keeps those. A top-level file or link is never kept.
+title_kept() {
+  [ "$rt_mode" = keep-folders ] || return 1
+  case $2 in */*) ;; *) [ -d "$R/$1/$2" ] && [ ! -L "$R/$1/$2" ] || return 1 ;; esac
+  tk_top=${2%%/*}
+  [ ! -e "$SRC/$1/$tk_top" ] && [ ! -L "$SRC/$1/$tk_top" ]
 }
 
 # title_hash <emu> <snapshot id|live> <key>
