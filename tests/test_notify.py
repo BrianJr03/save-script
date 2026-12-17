@@ -93,3 +93,14 @@ def test_sync_notify_messages(device):
         "notification post -S bigtext -- savescript_sync_g1 Super Game is ready in Asterwake",
         "notification post -S bigtext -- savescript_sync_g2 0100FFFF00000000 has different progress in both apps. Choose in ThorSM.",
     ]
+
+
+def test_sync_notify_error_replaces_on_the_same_tag(device):
+    games(device, [("GAME", "bananative", "0100ABCD12345000", "save", "10", "1700000000", "/x", "Super Game")])
+    r = notify(device, "sync_notify start g1 bananative asterwake 0100ABCD12345000; "
+                       "sync_notify error g1 bananative asterwake 0100ABCD12345000")
+    assert r.stdout.strip() == "rc=0"
+    assert device.cmd_calls() == [
+        "notification post -S bigtext -t Syncing Super Game -- savescript_sync_g1 Wait before opening Asterwake",
+        "notification post -S bigtext -- savescript_sync_g1 Super Game didn't sync. Open ThorSM to try again.",
+    ]

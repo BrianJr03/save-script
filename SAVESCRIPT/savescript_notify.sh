@@ -58,7 +58,7 @@ sync_app_name() {
 }
 
 # The sync notifications (contract #112), one per group, tag savescript_sync_<id>:
-# $1 start|pending|done|conflict, $2 group id, $3 source emu, $4 target emu, $5 game key.
+# $1 start|pending|done|conflict|error, $2 group id, $3 source emu, $4 target emu, $5 game key.
 sync_notify() {
   sg=$(sync_game_name "$3" "$5")
   [ "$sg" = "$5" ] && sg=$(sync_game_name "$4" "$5")
@@ -68,6 +68,7 @@ sync_notify() {
     pending) ss_notify "savescript_sync_$2" "$sg" "Close $sa to get your latest save" ;;
     done) ss_notify "savescript_sync_$2" "" "$sg is ready in $sa" ;;
     conflict) ss_notify "savescript_sync_$2" "" "$sg has different progress in both apps. Choose in ThorSM." ;;
+    error) ss_notify "savescript_sync_$2" "" "$sg didn't sync. Open ThorSM to try again." ;;
   esac
   return 0
 }
