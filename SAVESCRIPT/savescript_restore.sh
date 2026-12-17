@@ -10,13 +10,14 @@
 
 # ---- prune ----
 
-# A snapshot id that prune may delete: YYYY-MM-DD_HHMMSS with an optional -prerestore
-# or -premove.
+# A snapshot id that prune may delete: YYYY-MM-DD_HHMMSS with an optional -prerestore,
+# -premove or -presync.
 snap_id_ok() {
   case $1 in
     [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9]) return 0 ;;
     [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9]-prerestore) return 0 ;;
     [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9]-premove) return 0 ;;
+    [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9]-presync) return 0 ;;
   esac
   return 1
 }
@@ -30,7 +31,7 @@ meta_field() {
 # $2 = quiet: no log line when nothing was removed.
 # Keeps: the newest snapshot always; the KEEP latest; the newest of each day for the
 # last KEEP_DAILY days; every -prerestore and -premove snapshot younger than
-# PRE_KEEP_DAYS days.
+# PRE_KEEP_DAYS days, every -presync one younger than SYNC_KEEP_DAYS days.
 prune_emu() {
   PRUNED=0
   pd=$R$DEST/$1
@@ -42,10 +43,10 @@ prune_emu() {
     snap_id_ok "$pid_" || continue
     t=$(meta_field "$pd/$m" time)
     case $t in ''|*[!0-9]*) t=0 ;; esac
-    case $pid_ in *-prerestore|*-premove) pre=1 ;; *) pre=0 ;; esac
+    case $pid_ in *-prerestore|*-premove) pre=1 ;; *-presync) pre=2 ;; *) pre=0 ;; esac
     printf '%s\t%s\t%s\n' "$pid_" "$t" "$pre" >> "$W/pcand"
   done < "$W/pmetas"
-  awk -F '\t' -v now="$(date +%s)" -v keep="$KEEP" -v daily="$KEEP_DAILY" -v pdays="$PRE_KEEP_DAYS" '
+  awk -F '\t' -v now="$(date +%s)" -v keep="$KEEP" -v daily="$KEEP_DAILY" -v pdays="$PRE_KEEP_DAYS" -v sdays="${SYNC_KEEP_DAYS:-7}" '
     BEGIN { n = 0 }
     { id[n] = $1; t[n] = $2; pre[n] = $3; n++ }
     END {
@@ -54,7 +55,7 @@ prune_emu() {
       for (i = 0; i < n; i++) if (t[i] >= t[top]) top = i
       k[top] = 1; c = 0
       for (i = n - 1; i >= 0; i--) {
-        if (pre[i]) { if (now - t[i] < pdays * 86400) k[i] = 1; continue }
+        if (pre[i]) { if (now - t[i] < (pre[i] == 2 ? sdays : pdays) * 86400) k[i] = 1; continue }
         if (c < keep) k[i] = 1
         c++
         day = substr(id[i], 1, 10)
@@ -80,8 +81,8 @@ cmd_prune() {
   if ! lock_snap; then say "prune: a snapshot or restore is in progress"; return 1; fi
   total=0
   while IFS= read -r e; do
-    # _apps holds the app backups (APP_KEEP, savescript_apps.sh), not an emulator.
-    valid_id "$e" && [ "$e" != _apps ] && [ -d "$R$DEST/$e" ] || continue
+    # _apps holds the app backups (APP_KEEP, savescript_apps.sh), _sync the sync ledgers.
+    valid_id "$e" && [ "$e" != _apps ] && [ "$e" != _sync ] && [ -d "$R$DEST/$e" ] || continue
     prune_emu "$e"
     total=$((total + PRUNED))
   done < "$W/pemus"

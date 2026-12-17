@@ -27,6 +27,18 @@ KEEP_DAILY=7
 # deleted after each new one. The newest backup is never deleted.
 APP_KEEP=3
 
+# Save sync between the Switch 2 ports (Banana Native and Asterwake), set up in ThorSM.
+# When one of them closes with a newer save of a game in a group, that save is copied
+# into the other app, after a snapshot of it (id ending in -presync, kept SYNC_KEEP_DAYS
+# days). An app that is open is never changed: the copy waits until it is closed. When
+# both apps changed the game since the last sync, nothing is copied until you choose in
+# ThorSM. One line per group, the game in both apps' GAMES_ lines:
+#   SYNC_<id>="<emu>=<game key>|<emu>=<game key>"
+# for example SYNC_g1="bananative=0100ABCD12345000|asterwake=0100ABCD12345000".
+# SYNC=0 turns save sync off.
+SYNC=1
+SYNC_KEEP_DAYS=7
+
 # While an emulator stays open, take a snapshot every this many minutes (0 = off).
 INTERVAL=30
 
