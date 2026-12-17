@@ -45,6 +45,54 @@ before the update isn't either: only the ones the example lists as new (on a
 Each launcher is a one-line file that finds `savescript_ctl.sh` in `Download/` (or up to
 three folders deep in internal storage) and runs it, so the folder can be moved.
 
+## Security
+
+SaveScript runs as root, but the SAVESCRIPT folder, `savescript.conf`, the save folders and
+the backups are all in shared storage, where any app with storage access can write. So
+SaveScript treats shared storage as untrusted: it reads the config and snapshots from there
+as data and checks them, and the watcher never runs code from there.
+
+Code:
+
+- The watcher, and every backup it starts, run only the copies in
+  `/data/local/tmp/savescript`. `savescript_ctl.sh` loads its other scripts only from its
+  own folder, so the watcher's copy never loads anything from shared storage.
+- `start` is how new code gets in: it copies the scripts from the folder it runs from, and
+  logs `watch: code updated` when they changed. Run it again after an update.
+- `/data/local/tmp/savescript` belongs to root, has mode 700 and is never a link. Every
+  command and the watcher check that before anything else; a wrong owner or mode is fixed
+  and logged, and if it can't be fixed, nothing runs from it.
+- ThorSM checks a version's files against what it installed before it runs any of them as
+  root, and checks a downloaded zip against the release's SHA-256.
+
+Paths:
+
+- Backups and restores only touch internal storage (`/data/media/0`), SD cards
+  (`/storage/<uuid>`) and the emulator's own private folder (`/data/data/<package>`). Links
+  are followed first and must end up in one of those places, and `.` or `..` isn't allowed.
+  Any other path is skipped and logged as `error <emu> path not allowed <path>`.
+
+Restore (step by step under [Restore](#restore)):
+
+- A snapshot is unpacked, or copied if it's a plain folder, into a private folder inside
+  `/data/local/tmp/savescript`, and restored from there. Absolute paths, `..`, links and
+  special files are refused, and every file must match the file list in the `.meta`. All of
+  this happens before the emulator is stopped.
+- A pre-restore snapshot of the current files is taken before anything is replaced.
+- Right before each file is copied, SaveScript checks again that no folder on the way is a
+  link. Each file is written to a temporary file and then renamed into place.
+
+Known limits:
+
+- `/data/local/tmp` itself belongs to the shell user, so someone with adb access could still
+  swap the `savescript` folder between checks. Apps can't reach it.
+- `savescript.conf` is data from shared storage, so an app could change which folders are
+  backed up. That's why save paths are limited to the places above: a changed config can't
+  point root at another app's private data or at system files.
+- Commands you run with Run script as Root (the launchers) run the scripts in the SAVESCRIPT
+  folder itself, and the firmware doesn't check them. ThorSM's buttons run the same files,
+  after ThorSM has checked them.
+
 ## Launchers
 
 | File | What it does |
@@ -124,54 +172,6 @@ separated:
 
 Files left out by `EXCLUDE_` lines and Azahar's save-only rules are never listed, and neither
 is installed Wii content. `docs/emulators.md` lists each emulator's keys.
-
-## Security
-
-SaveScript runs as root, but the SAVESCRIPT folder, `savescript.conf`, the save folders and
-the backups are all in shared storage, where any app with storage access can write. So
-SaveScript treats shared storage as untrusted: it reads the config and snapshots from there
-as data and checks them, and the watcher never runs code from there.
-
-Code:
-
-- The watcher, and every backup it starts, run only the copies in
-  `/data/local/tmp/savescript`. `savescript_ctl.sh` loads its other scripts only from its
-  own folder, so the watcher's copy never loads anything from shared storage.
-- `start` is how new code gets in: it copies the scripts from the folder it runs from, and
-  logs `watch: code updated` when they changed. Run it again after an update.
-- `/data/local/tmp/savescript` belongs to root, has mode 700 and is never a link. Every
-  command and the watcher check that before anything else; a wrong owner or mode is fixed
-  and logged, and if it can't be fixed, nothing runs from it.
-- ThorSM checks a version's files against what it installed before it runs any of them as
-  root, and checks a downloaded zip against the release's SHA-256.
-
-Paths:
-
-- Backups and restores only touch internal storage (`/data/media/0`), SD cards
-  (`/storage/<uuid>`) and the emulator's own private folder (`/data/data/<package>`). Links
-  are followed first and must end up in one of those places, and `.` or `..` isn't allowed.
-  Any other path is skipped and logged as `error <emu> path not allowed <path>`.
-
-Restore (step by step under [Restore](#restore)):
-
-- A snapshot is unpacked, or copied if it's a plain folder, into a private folder inside
-  `/data/local/tmp/savescript`, and restored from there. Absolute paths, `..`, links and
-  special files are refused, and every file must match the file list in the `.meta`. All of
-  this happens before the emulator is stopped.
-- A pre-restore snapshot of the current files is taken before anything is replaced.
-- Right before each file is copied, SaveScript checks again that no folder on the way is a
-  link. Each file is written to a temporary file and then renamed into place.
-
-Known limits:
-
-- `/data/local/tmp` itself belongs to the shell user, so someone with adb access could still
-  swap the `savescript` folder between checks. Apps can't reach it.
-- `savescript.conf` is data from shared storage, so an app could change which folders are
-  backed up. That's why save paths are limited to the places above: a changed config can't
-  point root at another app's private data or at system files.
-- Commands you run with Run script as Root (the launchers) run the scripts in the SAVESCRIPT
-  folder itself, and the firmware doesn't check them. ThorSM's buttons run the same files,
-  after ThorSM has checked them.
 
 ## PC games
 
