@@ -1,5 +1,6 @@
-"""Save sync and running apps (#121, A19): only the target can hold a sync, and only while
-it is open the way the watcher counts it (at OPEN_ADJ or less) or being restored."""
+"""Save sync and running apps (#121, A19): only the target can hold a sync, while a process
+of it is below CLOSE_ADJ (also one left on the other screen) or it is being restored. A
+running source never does."""
 import os
 import re
 import time
@@ -36,8 +37,9 @@ def test_a_running_source_does_not_refuse_a_request(nx):
     assert ["GROUP", "g1", "ok", "-"] in sync_txt(nx)
 
 
-@pytest.mark.parametrize("adj, copied", [(0, False), (100, False), (101, True), (150, True), (199, True)])
-def test_target_counts_as_open_only_at_open_adj(linked, adj, copied):
+@pytest.mark.parametrize("adj, copied", [(0, False), (100, False), (150, False), (199, False),
+                                        (200, True), (700, True), (900, True)])
+def test_target_counts_as_open_below_close_adj(linked, adj, copied):
     nx = linked
     play(nx, BN_PKG, "bn2")
     assert nx.run("now", "bananative", "close").returncode == 0
@@ -66,20 +68,22 @@ def test_watcher_retries_once_the_target_leaves_the_foreground(linked):
     is_open(nx, AW_PKG, AW_PID)
     assert nx.run("sync", "g1", "close").returncode == 0
     assert ledger(nx)["STATE"] == ["pending", "open", "asterwake"]
-    # The source is open again too: it doesn't matter.
+    # Asterwake stays on the other screen (never open for the watcher, so no close
+    # snapshot of it will come), and Banana Native is in the foreground: it doesn't matter.
+    nx.adj(AW_PID, 150)
     is_open(nx, BN_PKG, BN_PID)
     start(nx)
-    assert nx.wait_log(r" open bananative$") and nx.wait_log(r" open asterwake$"), nx.log()
-    time.sleep(0.5)
+    assert nx.wait_log(r" open bananative$"), nx.log()
+    time.sleep(1)
     assert progress(nx, AW_PKG) == "bn1 progress"
-    # Asterwake drops behind another app (still above CLOSE_ADJ's line, so the watcher
-    # keeps it open), and the next check retries.
-    nx.adj(AW_PID, 150)
+    # Asterwake goes to the background (a previous app); Banana Native stays at 0.
+    nx.adj(AW_PID, 700)
     assert nx.wait_log(rf" sync g1 {TID} bananative -> asterwake pre=", count=2), nx.log()
     nx.run("stop")
     assert progress(nx, AW_PKG) == "bn2 progress"
     assert ledger(nx)["STATE"] == ["ok", "-"]
-    # Retries while it was in the foreground left no lines.
+    # The retry did it, and the retries while it waited left no lines.
+    assert not re.search(r" (open|closed) asterwake$", nx.log(), re.M)
     assert len(skips(nx)) == 1
     assert "am force-stop" not in "\n".join(nx.shim_calls())
 

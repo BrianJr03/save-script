@@ -30,7 +30,7 @@
 # sync <id> close [retry] (the watcher, after a close snapshot, and "retry" while a group
 # is pending): the member whose live save differs from the ledger is the source. Both
 # changed is a conflict: nothing is copied. Only the target can make it pending (A19): it
-# is open (sy_open: at OPEN_ADJ or less, as the watcher counts an app open) or restoring.
+# is open (sy_open: a process below CLOSE_ADJ) or restoring.
 # The source never does: the copy comes from its latest (close) snapshot. Each close call
 # that stays pending logs a line, a retry only when the state changes. Else: a -presync
 # snapshot of the target, then restore_title from the source's latest snapshot. A copy
@@ -211,9 +211,9 @@ sy_restoring() {
   [ -d "$R$PROC/$sy_rp" ]
 }
 
-# True when emu $1's app is open (a process of it, or a <package>:<name> one, at OPEN_ADJ
-# or less: app_state 2 in the watcher) or being restored. One that just left the screen,
-# or sits cached in the background, is not (A19). -> SY_OPEN = open|restoring.
+# True when emu $1's app is open (a process of it, or a <package>:<name> one, below
+# CLOSE_ADJ: app_state 1 or 2 in the watcher, so also one left visible on the other
+# screen) or being restored (A19). -> SY_OPEN = open|restoring.
 sy_open() {
   SY_OPEN=
   if sy_restoring "$1"; then SY_OPEN=restoring; return 0; fi
@@ -221,7 +221,7 @@ sy_open() {
   for sy_p in $(pidof "$PKG" 2>/dev/null) $(ps -A -o PID,NAME 2>/dev/null | awk -v n="$PKG:" 'index($2, n) == 1 { print $1 }'); do
     sy_adj=$(cat "$R$PROC/$sy_p/oom_score_adj" 2>/dev/null)
     case $sy_adj in ''|-|*[!0-9-]*) continue ;; esac
-    [ "$sy_adj" -le "$OPEN_ADJ" ] && { SY_OPEN=open; return 0; }
+    [ "$sy_adj" -lt "$CLOSE_ADJ" ] && { SY_OPEN=open; return 0; }
   done
   return 1
 }
@@ -589,7 +589,7 @@ sync_watch_close() {
 }
 
 # Every check: a pending group is tried again once its target (the ledger's STATE target,
-# A19) is not open by app_state (2 = at OPEN_ADJ or less) and not restoring. Whether the
+# A19) has no process below CLOSE_ADJ (app_state 0) and is not restoring. Whether the
 # source runs doesn't matter. A member whose close snapshot is still due (SETTLE) waits
 # for it: that snapshot runs "sync <id> close" itself. Without a target (pending busy, or
 # a ledger from before A19) either member will do; the retry then records the target.
@@ -605,8 +605,7 @@ sync_watch_retry() {
     for sy_e in $sy_wait; do
       restoring "$sy_e" && continue
       emu_spec "$sy_e" || continue
-      app_state "$PKG"
-      [ $? = 2 ] && continue
+      app_state "$PKG" || continue
       sy_watch_run "$sy_g" retry
       break
     done
