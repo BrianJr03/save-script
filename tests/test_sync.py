@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from harness import PACKAGE, RUN
+from harness import RUN
 
 BN_PKG = "dev.bananative.android"
 AW_PKG = "dev.asterwake.android"
@@ -19,45 +19,6 @@ DEST = "/data/media/0/SaveBackups"
 BN_PID = "6101"
 AW_PID = "6102"
 GROUP = f'SYNC_g1="bananative={TID}|asterwake={TID}"'
-
-# Until savescript_title.sh (#111) ships, a stand-in with the same contract: title_hash
-# over size, content and path of <tid>/ and <tid>_device/; restore_title copies those
-# folders from a snapshot into the other app and refreshes their .work copies.
-TITLE_STUB = r'''
-th_root() { emu_spec "$1" || return 1; TH_ROOT=/data/media/0/Android/data/$PKG/files/saves; }
-title_hash() {
-  th_root "$1" || return 1
-  case $2 in
-    live) thd=$R$TH_ROOT ;;
-    *) [ -f "$R$DEST/$1/$2.tar.gz" ] || return 1
-       thx=$R$RUN/th.$$; rm -rf "$thx"; mkdir -p "$thx"
-       tar -xzf "$R$DEST/$1/$2.tar.gz" -C "$thx" 2>/dev/null; thd=$thx$TH_ROOT ;;
-  esac
-  if [ ! -d "$thd/$3" ] && [ ! -d "$thd/$3_device" ]; then echo -; rm -rf "$R$RUN/th.$$"; return 0; fi
-  th=$( (cd "$thd" && find "$3" "$3_device" -type f 2>/dev/null | LC_ALL=C sort | while IFS= read -r f; do
-    printf '%s %s\n' "$f" "$(cksum < "$f")"; done) | cksum)
-  rm -rf "$R$RUN/th.$$"
-  echo "${th%% *}"
-}
-restore_title() {
-  TITLE_FILES=0; TITLE_WHY=
-  th_root "$1" || return 1; ts=$TH_ROOT
-  th_root "$3" || return 1; td=$R$TH_ROOT
-  [ -d "$td" ] || { TITLE_WHY=no-folder; return 1; }
-  thx=$R$RUN/rt.$$; rm -rf "$thx"; mkdir -p "$thx"
-  tar -xzf "$R$DEST/$1/$2.tar.gz" -C "$thx" 2>/dev/null || { rm -rf "$thx"; return 1; }
-  for d in "$4" "$4_device"; do
-    [ -d "$thx$ts/$d" ] || continue
-    rm -rf "$td/$d"; cp -R "$thx$ts/$d" "$td/$d"
-    TITLE_FILES=$((TITLE_FILES + $(find "$td/$d" -type f | wc -l)))
-    [ -d "$td/$d.work" ] && { rm -rf "$td/$d.work"; cp -R "$td/$d" "$td/$d.work"; }
-  done
-  rm -rf "$thx"
-  return 0
-}
-'''
-HAS_TITLE = os.path.exists(os.path.join(PACKAGE, "savescript_title.sh"))
-
 
 def saves(pkg):
     return f"/data/media/0/Android/data/{pkg}/files/saves"
@@ -137,9 +98,6 @@ def is_open(device, pkg, pid):
 
 @pytest.fixture
 def nx(device):
-    if not HAS_TITLE:
-        with open(os.path.join(device.here, "savescript_title.sh"), "w") as f:
-            f.write(TITLE_STUB)
     conf(device)
     for pkg in (BN_PKG, AW_PKG, PN_PKG):
         os.makedirs(device.dev(saves(pkg)), exist_ok=True)

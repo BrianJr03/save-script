@@ -2,8 +2,8 @@
 # Asterwake), #112. savescript_ctl.sh sources it for "sync"; savescript_watch.sh sources
 # the run folder's copy for its hooks. It uses the ctl's helpers (conf_get, emu_spec,
 # enabled_emus, latest_id, snap_emu, lock_snap, not_installed, log, say, ...) and the
-# restore_title and title_hash of savescript_title.sh (#111), sourced by cmd_sync when
-# the ctl hasn't. POSIX sh (mksh, dash).
+# restore_title and title_hash of savescript_title.sh (#111), which the ctl sources
+# first. POSIX sh (mksh, dash).
 #
 # Config (savescript.conf): SYNC (default 1, 0 = no sync at all), SYNC_KEEP_DAYS (for
 # -presync snapshots, prune_emu) and one line per group, written by ThorSM:
@@ -443,10 +443,6 @@ sy_out_group() {
 
 cmd_sync() {
   SY_FAIL=
-  command -v restore_title > /dev/null 2>&1 || { [ -r "$CODE/savescript_title.sh" ] && . "$CODE/savescript_title.sh"; }
-  if ! command -v restore_title > /dev/null 2>&1 || ! command -v title_hash > /dev/null 2>&1; then
-    log "error sync needs savescript_title.sh"; say "sync failed: savescript_title.sh is missing from $CODE"; return 1
-  fi
   case $1 in
     status) SY_ID=; sy_out status; say "sync status written to $SY_OUT"; return 0 ;;
     request) sync_request "$2" ;;

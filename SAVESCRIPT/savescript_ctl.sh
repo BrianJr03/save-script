@@ -897,7 +897,7 @@ main() {
       detect_tools; need_restore_lib "$1" && need_lib savescript_transfer.sh "$1" &&
         need_lib savescript_apps.sh "$1" && c=$1 && shift && "cmd_$c" "$@" ;;
     prune) need_restore_lib prune && cmd_prune "$2" ;;
-    sync) detect_tools; need_restore_lib sync && need_lib savescript_sync.sh sync && shift && cmd_sync "$@" ;;
+    sync) detect_tools; need_restore_lib sync && need_lib savescript_title.sh sync && need_lib savescript_sync.sh sync && shift && cmd_sync "$@" ;;
     now) detect_tools; cmd_now "$2" "$3" ;;
     start|stop|uninstall) detect_tools; need_service_lib "$1" && "cmd_$1" ;;
     autostart) detect_tools; need_service_lib autostart && cmd_autostart "$2" ;;
