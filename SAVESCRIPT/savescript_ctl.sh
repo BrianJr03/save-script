@@ -22,6 +22,8 @@
 #   appbackup|apprestore request
 #                      back up or restore the app in savescript_app_request.txt
 #   prune [emu|all]    apply KEEP, KEEP_DAILY and the pre-restore rule (savescript_restore.sh)
+#   sync <id> close | sync request [plan] | sync status
+#                      save sync between the Switch 2 ports (savescript_sync.sh)
 #   start              start the background watcher (savescript_watch.sh), replacing a running one
 #   stop               stop it
 #   autostart on|off   add or remove its line in /data/boot_start.sh
@@ -206,6 +208,7 @@ load_conf() {
   OPEN_ADJ=$(conf_int OPEN_ADJ 100)
   OPEN_CHECKS=$(conf_int OPEN_CHECKS 2)
   AUTOSTART=$(conf_get AUTOSTART)
+  SYNC=$(conf_int SYNC 1); [ "$SYNC" = 0 ] || SYNC=1; SYNC_KEEP_DAYS=$(conf_int SYNC_KEEP_DAYS 7)
   AZAHAR_FULL_SDMC=$(conf_int AZAHAR_FULL_SDMC 0)  # read by savescript_resolve.sh
   # PC games (games_pc_hold in savescript_games.sh): a size cap in MB (0 = none) and
   # whether games Steam Cloud keeps are backed up too.
@@ -580,9 +583,9 @@ snap_emu_body() {
   build_excludes "$emu"
   cat "$W/rexcl" >> "$W/excl"
   # GAMES_<emu> picks the games (games_pick in savescript_games.sh, sourced once); a
-  # pre-restore or pre-move snapshot takes everything.
+  # pre-restore, pre-move or pre-sync snapshot takes everything.
   GAMES_META='*'
-  if [ "$reason" != prerestore ] && [ "$reason" != premove ]; then
+  if [ "$reason" != prerestore ] && [ "$reason" != premove ] && [ "$reason" != presync ]; then
     [ "$GAMES_LOADED" = 1 ] || { need_lib savescript_games.sh now && GAMES_LOADED=1; } || return 1
     games_pick "$emu" || { [ "$RESULT" = skip ] && return 0; return 1; }
   fi
@@ -744,7 +747,7 @@ cmd_list() {
   if [ -n "$1" ]; then echo "$1" > "$W/dirs"; else ls "$R$DEST" 2>/dev/null | LC_ALL=C sort > "$W/dirs"; fi
   : > "$W/list"
   while IFS= read -r e; do
-    valid_id "$e" && [ "$e" != _apps ] && [ -d "$R$DEST/$e" ] || continue
+    valid_id "$e" && [ "$e" != _apps ] && [ "$e" != _sync ] && [ -d "$R$DEST/$e" ] || continue
     list_emu "$e" >> "$W/list"
   done < "$W/dirs"
   [ -z "$1" ] && [ -r "$CODE/savescript_apps.sh" ] && . "$CODE/savescript_apps.sh" && app_list_lines >> "$W/list"
@@ -871,7 +874,7 @@ main() {
   # Tests only: a /proc/<pid> entry under SB_ROOT, so lock owners look alive.
   [ "${SB_FAKE_PROC:-0}" = 1 ] && mkdir -p "$R$PROC/$$"
   load_conf
-  case $1 in list|report|games|restore|move|export|import|applist|appbackup|apprestore|prune|now|start|stop|autostart|uninstall) note_dead_watcher ;; esac
+  case $1 in list|report|games|restore|move|export|import|applist|appbackup|apprestore|prune|now|sync|start|stop|autostart|uninstall) note_dead_watcher ;; esac
   # Progress is never needed: without savescript_progress.sh (the run folder's copy) a
   # command runs without it.
   case $1 in
@@ -894,10 +897,11 @@ main() {
       detect_tools; need_restore_lib "$1" && need_lib savescript_transfer.sh "$1" &&
         need_lib savescript_apps.sh "$1" && c=$1 && shift && "cmd_$c" "$@" ;;
     prune) need_restore_lib prune && cmd_prune "$2" ;;
+    sync) detect_tools; need_restore_lib sync && need_lib savescript_sync.sh sync && shift && cmd_sync "$@" ;;
     now) detect_tools; cmd_now "$2" "$3" ;;
     start|stop|uninstall) detect_tools; need_service_lib "$1" && "cmd_$1" ;;
     autostart) detect_tools; need_service_lib autostart && cmd_autostart "$2" ;;
-    *) echo "usage: savescript_ctl.sh now [emu|all] [reason] | list [emu] | report | games [emu|all] | restore <emu> <id> | move <src emu> <id> <key> <dst emu> <container> [plan] [profile=<a>:<b>] | export <emu> <id> | import <file> [plan] [as=<emu>] [profile=<id>] | applist | appbackup request | apprestore request | prune [emu|all] | start | stop | autostart on|off | uninstall"; return 2 ;;
+    *) echo "usage: savescript_ctl.sh now [emu|all] [reason] | list [emu] | report | games [emu|all] | restore <emu> <id> | move <src emu> <id> <key> <dst emu> <container> [plan] [profile=<a>:<b>] | export <emu> <id> | import <file> [plan] [as=<emu>] [profile=<id>] | applist | appbackup request | apprestore request | prune [emu|all] | sync <id> close | sync request [plan] | sync status | start | stop | autostart on|off | uninstall"; return 2 ;;
   esac
   rc=$?
   trim_log

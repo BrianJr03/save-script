@@ -11,7 +11,8 @@
 # when none is, or they are all gone. A process that only wakes up in the background
 # (Android gives a content provider or a broadcast its caller's adj for a moment) never
 # counts. SETTLE seconds after a close it runs
-# "savescript_ctl.sh now <emu> close"; while an emulator stays open it runs
+# "savescript_ctl.sh now <emu> close" (then "sync <id> close" for its save sync groups
+# when that wrote a snapshot, and for a pending group once both apps are closed); while an emulator stays open it runs
 # "now <emu> interval" every INTERVAL minutes. An emulator being restored is left alone.
 #
 # It only ever runs and sources the copies in /data/local/tmp/savescript ("start" puts
@@ -51,6 +52,7 @@ fi
 SAVESCRIPT_LIB=1
 . "$RUND/savescript_ctl.sh" || exit 1
 . "$RUND/savescript_service.sh" || exit 1
+[ -r "$RUND/savescript_sync.sh" ] && . "$RUND/savescript_sync.sh"
 unset SAVESCRIPT_LIB
 set_code "$RUND"
 [ -n "$RUN_FIXED" ] && log "watch: fixed $RUN (was $RUN_FIXED)"
@@ -84,6 +86,7 @@ reload_conf() {
   CONF_KEY=$key
   load_conf
   log "watch config ${CONFF:-(none)}"
+  command -v sync_watch_conf > /dev/null && sync_watch_conf
 }
 
 # True when the storage DEST is on is mounted.
@@ -174,7 +177,12 @@ check_emu() {
   [ -f "$s.closed" ] || return 0
   t=$(cat "$s.closed" 2>/dev/null); case $t in ''|*[!0-9]*) t=0 ;; esac
   [ $((now_s - t)) -ge "$SETTLE" ] || return 0
-  snap "$e" close && rm -f "$s.closed"
+  b4=$(latest_id "$e")
+  snap "$e" close || return 0
+  rm -f "$s.closed"
+  # A close snapshot that wrote one: the save sync groups of $e (savescript_sync.sh).
+  [ "$(latest_id "$e")" != "$b4" ] && command -v sync_watch_close > /dev/null && sync_watch_close "$e"
+  return 0
 }
 
 check_all() {
@@ -183,6 +191,7 @@ check_all() {
   # Once per check: the processes with a ":" in their name (PID NAME), for app_state.
   ps -A -o PID,NAME 2>/dev/null | awk '$1 ~ /^[0-9]+$/ && index($2, ":") { print $1, $2 }' > "$W/procs"
   while IFS= read -r em; do check_emu "$em"; done < "$WS/emus"
+  command -v sync_watch_retry > /dev/null && sync_watch_retry
   trim_log
 }
 
