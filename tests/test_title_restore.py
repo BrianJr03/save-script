@@ -86,9 +86,10 @@ def test_only_the_one_title_changes_both_ways(d, src, spkg, dst, dpkg):
     assert files == str(len(DK_FILES) + 1)
     game = d.dev(f"{saves(dpkg)}/{DK}")
     want = {rel: f"from {src} {rel}" for rel in DK_FILES}
-    # An exact copy: files and folders only the target had are gone (the caller's snapshot has them).
-    assert tree(game) == want
-    assert not os.path.exists(f"{game}/slot9") and not os.path.exists(f"{game}/empty")
+    # Inside the folders the source has, an exact copy (0/only_here.sav is gone); top-level
+    # folders only the target has are kept whole (#118); a top-level file only it has goes.
+    assert tree(game) == {**want, "slot9/deep/extra.sav": f"{dst}'s own slot9/deep/extra.sav"}
+    assert os.path.isdir(f"{game}/empty/inner")
     assert tree(game + "_device") == {"dev.sav": f"from {src} device"}
     # .work is rebuilt from the restored folder; the stale file is gone.
     assert tree(game + ".work") == tree(game)
@@ -135,7 +136,7 @@ def test_extras_go_but_links_are_never_followed(d, tmp_path):
     os.symlink(str(outside / "keep"), f"{game}/linkdir")
     os.symlink(str(outside / "file.sav"), f"{game}/0/link.sav")
     other_before = tree(d.dev(f"{saves(AW_PKG)}/{OTHER}"))
-    rc, _, why, _ = call(d, f"restore_title bananative {sid} asterwake {DK}")
+    rc, _, why, _ = call(d, f"TITLE_MODE=exact; restore_title bananative {sid} asterwake {DK}")
     assert rc == 0, why
     assert tree(game) == {rel: f"from bananative {rel}" for rel in DK_FILES}
     assert not os.path.lexists(f"{game}/linkdir") and not os.path.lexists(f"{game}/0/link.sav")
@@ -346,3 +347,128 @@ def test_precheck_may_hash_the_live_target(d):
     assert tree(game + ".work") == tree(game)
     assert tree(d.dev(f"{saves(AW_PKG)}/{OTHER}")) == other_before
     assert hash_of(d, "asterwake", "live") == hash_of(d, "bananative", sid)
+
+
+def call_kept(device, line):
+    """call() plus TITLE_KEPT and TITLE_REMOVED."""
+    rc, out, why, files = call(device, f'{line}; k=$?; echo "kept=$TITLE_KEPT removed=$TITLE_REMOVED"; (exit $k)')
+    counts = dict(x.split("=") for x in out[-1].split())
+    return rc, why, files, int(counts["kept"]), int(counts["removed"])
+
+
+@pytest.mark.parametrize("mode", ["", "TITLE_MODE=keep-folders; "])
+def test_folders_only_the_target_has_are_kept(d, mode):
+    """Mario Kart World (#118): a small new save from one app must not delete a folder only
+    the other app wrote. Target has Play/ and Reenactors/, the source only Play/."""
+    d.put(f"{saves(AW_PKG)}/{DK}/Play/account.sav", "aw account")
+    d.put(f"{saves(AW_PKG)}/{DK}/Play/ghost1.dat", "aw ghost")
+    sid = snap(d, "asterwake")
+    d.put(f"{saves(BN_PKG)}/{DK}/Play/account.sav", "bn account")
+    d.put(f"{saves(BN_PKG)}/{DK}/Play/old_ghost.dat", "bn stale ghost")
+    d.put(f"{saves(BN_PKG)}/{DK}/Reenactors/record_list.sav", "bn records")
+    d.put(f"{saves(BN_PKG)}/{DK}/Reenactors/r/1.rp", "bn replay")
+    d.put(f"{saves(BN_PKG)}/{DK}/top_only.sav", "bn top file")
+    rc, why, files, kept, removed = call_kept(d, f"{mode}restore_title asterwake {sid} bananative {DK}")
+    assert rc == 0, (why, d.log())
+    assert files == "2" and kept == 1 and removed == 2
+    game = d.dev(f"{saves(BN_PKG)}/{DK}")
+    assert tree(game) == {"Play/account.sav": "aw account", "Play/ghost1.dat": "aw ghost",
+                          "Reenactors/record_list.sav": "bn records", "Reenactors/r/1.rp": "bn replay"}
+
+
+def test_exact_mode_removes_folders_only_the_target_has(d):
+    d.put(f"{saves(AW_PKG)}/{DK}/Play/account.sav", "aw account")
+    sid = snap(d, "asterwake")
+    d.put(f"{saves(BN_PKG)}/{DK}/Reenactors/record_list.sav", "bn records")
+    rc, why, _, kept, _ = call_kept(d, f"TITLE_MODE=exact; restore_title asterwake {sid} bananative {DK}")
+    assert rc == 0, why
+    assert kept == 0
+    assert tree(d.dev(f"{saves(BN_PKG)}/{DK}")) == {"Play/account.sav": "aw account"}
+
+
+@pytest.mark.parametrize("emu,pkg", [("bananative", BN_PKG), ("asterwake", AW_PKG)])
+def test_undo_removes_everything_the_snapshot_lacks(d, emu, pkg):
+    """Undo (same app, from -presync) puts back the state from before the sync exactly,
+    including removing top-level folders the sync brought in."""
+    d.put(f"{saves(pkg)}/{DK}/Play/account.sav", "before")
+    d.put(f"{saves(pkg)}/{DK}/Reenactors/record_list.sav", "before records")
+    sid = snap(d, emu)
+    d.put(f"{saves(pkg)}/{DK}/Play/account.sav", "synced in")
+    d.put(f"{saves(pkg)}/{DK}/Play/ghost1.dat", "synced in")
+    d.put(f"{saves(pkg)}/{DK}/Brought/new.sav", "synced in")
+    d.put(f"{saves(pkg)}/{DK}/top.sav", "synced in")
+    rc, why, _, kept, _ = call_kept(d, f"restore_title {emu} {sid} {emu} {DK}")
+    assert rc == 0, why
+    assert kept == 0
+    game = d.dev(f"{saves(pkg)}/{DK}")
+    assert tree(game) == {"Play/account.sav": "before", "Reenactors/record_list.sav": "before records"}
+    assert not os.path.exists(f"{game}/Brought")
+    assert hash_of(d, emu, "live") == hash_of(d, emu, sid)
+
+
+def test_allow_empty_between_apps_is_exact(d):
+    put_game(d, BN_PKG, OTHER, "other")
+    sid = snap(d, "bananative")
+    d.put(f"{saves(AW_PKG)}/{DK}/Reenactors/record_list.sav", "aw records")
+    rc, why, _, kept, _ = call_kept(d, f"TITLE_ALLOW_EMPTY=1; restore_title bananative {sid} asterwake {DK}")
+    assert rc == 0, why
+    assert kept == 0 and os.listdir(d.dev(f"{saves(AW_PKG)}/{DK}")) == []
+
+
+def test_bad_mode_changes_nothing(d):
+    put_game(d, BN_PKG, DK, "from bananative")
+    sid = snap(d, "bananative")
+    put_game(d, AW_PKG, DK, "asterwake's own", extra=("x/y.sav",))
+    before = tree(d.dev(saves(AW_PKG)))
+    rc, _, why, _ = call(d, f"TITLE_MODE=merge; restore_title bananative {sid} asterwake {DK}")
+    assert rc == 1 and "TITLE_MODE 'merge'" in why
+    assert tree(d.dev(saves(AW_PKG))) == before
+
+
+@pytest.mark.parametrize("emu,pkg", [("bananative", BN_PKG), ("asterwake", AW_PKG)])
+def test_undo_empties_a_device_folder_the_sync_made(d, emu, pkg):
+    """The -presync snapshot has <tid>/ but no <tid>_device/; the sync made one. Undo
+    leaves it (and its .work) empty, so the title hashes the same as before the sync."""
+    d.put(f"{saves(pkg)}/{DK}/Play/account.sav", "before")
+    sid = snap(d, emu)
+    d.put(f"{saves(pkg)}/{DK}/Play/account.sav", "synced in")
+    d.put(f"{saves(pkg)}/{DK}_device/dev.sav", "synced in")
+    d.put(f"{saves(pkg)}/{DK}_device/sub/more.sav", "synced in")
+    d.put(f"{saves(pkg)}/{DK}_device.work/dev.sav", "synced in")
+    rc, why, _, _, _ = call_kept(d, f"restore_title {emu} {sid} {emu} {DK}")
+    assert rc == 0, why
+    game = d.dev(f"{saves(pkg)}/{DK}")
+    assert tree(game) == {"Play/account.sav": "before"}
+    for folder in (game + "_device", game + "_device.work"):
+        assert os.path.isdir(folder) and os.listdir(folder) == [], folder
+    assert hash_of(d, emu, "live") == hash_of(d, emu, sid)
+
+
+def test_keep_folders_leaves_a_device_folder_the_source_lacks(d):
+    d.put(f"{saves(AW_PKG)}/{DK}/Play/account.sav", "aw account")
+    sid = snap(d, "asterwake")
+    d.put(f"{saves(BN_PKG)}/{DK}_device/dev.sav", "bn device")
+    rc, why, _, _, _ = call_kept(d, f"restore_title asterwake {sid} bananative {DK}")
+    assert rc == 0, why
+    assert tree(d.dev(f"{saves(BN_PKG)}/{DK}_device")) == {"dev.sav": "bn device"}
+
+
+def test_undo_puts_back_each_files_mode(d):
+    """fix_owners gives a recreated file the folder's mode (660 under a 770 folder); undo
+    from the app's own snapshot puts back the mode the snapshot recorded."""
+    game = d.dev(f"{saves(BN_PKG)}/{DK}")
+    d.put(f"{saves(BN_PKG)}/{DK}/Play/account.sav", "before")
+    d.put(f"{saves(BN_PKG)}/{DK}/Play/replaced.sav", "before")
+    for p in (game, f"{game}/Play"):
+        os.chmod(p, 0o770)
+    os.chmod(f"{game}/Play/account.sav", 0o640)
+    os.chmod(f"{game}/Play/replaced.sav", 0o640)
+    sid = snap(d, "bananative")
+    os.remove(f"{game}/Play/account.sav")
+    d.put(f"{saves(BN_PKG)}/{DK}/Play/replaced.sav", "synced in")
+    os.chmod(f"{game}/Play/replaced.sav", 0o600)
+    rc, why, _, _, _ = call_kept(d, f"restore_title bananative {sid} bananative {DK}")
+    assert rc == 0, why
+    assert tree(game) == {"Play/account.sav": "before", "Play/replaced.sav": "before"}
+    for name in ("account.sav", "replaced.sav"):
+        assert os.stat(f"{game}/Play/{name}").st_mode & 0o7777 == 0o640, name
