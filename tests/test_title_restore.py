@@ -423,3 +423,52 @@ def test_bad_mode_changes_nothing(d):
     rc, _, why, _ = call(d, f"TITLE_MODE=merge; restore_title bananative {sid} asterwake {DK}")
     assert rc == 1 and "TITLE_MODE 'merge'" in why
     assert tree(d.dev(saves(AW_PKG))) == before
+
+
+@pytest.mark.parametrize("emu,pkg", [("bananative", BN_PKG), ("asterwake", AW_PKG)])
+def test_undo_empties_a_device_folder_the_sync_made(d, emu, pkg):
+    """The -presync snapshot has <tid>/ but no <tid>_device/; the sync made one. Undo
+    leaves it (and its .work) empty, so the title hashes the same as before the sync."""
+    d.put(f"{saves(pkg)}/{DK}/Play/account.sav", "before")
+    sid = snap(d, emu)
+    d.put(f"{saves(pkg)}/{DK}/Play/account.sav", "synced in")
+    d.put(f"{saves(pkg)}/{DK}_device/dev.sav", "synced in")
+    d.put(f"{saves(pkg)}/{DK}_device/sub/more.sav", "synced in")
+    d.put(f"{saves(pkg)}/{DK}_device.work/dev.sav", "synced in")
+    rc, why, _, _, _ = call_kept(d, f"restore_title {emu} {sid} {emu} {DK}")
+    assert rc == 0, why
+    game = d.dev(f"{saves(pkg)}/{DK}")
+    assert tree(game) == {"Play/account.sav": "before"}
+    for folder in (game + "_device", game + "_device.work"):
+        assert os.path.isdir(folder) and os.listdir(folder) == [], folder
+    assert hash_of(d, emu, "live") == hash_of(d, emu, sid)
+
+
+def test_keep_folders_leaves_a_device_folder_the_source_lacks(d):
+    d.put(f"{saves(AW_PKG)}/{DK}/Play/account.sav", "aw account")
+    sid = snap(d, "asterwake")
+    d.put(f"{saves(BN_PKG)}/{DK}_device/dev.sav", "bn device")
+    rc, why, _, _, _ = call_kept(d, f"restore_title asterwake {sid} bananative {DK}")
+    assert rc == 0, why
+    assert tree(d.dev(f"{saves(BN_PKG)}/{DK}_device")) == {"dev.sav": "bn device"}
+
+
+def test_undo_puts_back_each_files_mode(d):
+    """fix_owners gives a recreated file the folder's mode (660 under a 770 folder); undo
+    from the app's own snapshot puts back the mode the snapshot recorded."""
+    game = d.dev(f"{saves(BN_PKG)}/{DK}")
+    d.put(f"{saves(BN_PKG)}/{DK}/Play/account.sav", "before")
+    d.put(f"{saves(BN_PKG)}/{DK}/Play/replaced.sav", "before")
+    for p in (game, f"{game}/Play"):
+        os.chmod(p, 0o770)
+    os.chmod(f"{game}/Play/account.sav", 0o640)
+    os.chmod(f"{game}/Play/replaced.sav", 0o640)
+    sid = snap(d, "bananative")
+    os.remove(f"{game}/Play/account.sav")
+    d.put(f"{saves(BN_PKG)}/{DK}/Play/replaced.sav", "synced in")
+    os.chmod(f"{game}/Play/replaced.sav", 0o600)
+    rc, why, _, _, _ = call_kept(d, f"restore_title bananative {sid} bananative {DK}")
+    assert rc == 0, why
+    assert tree(game) == {"Play/account.sav": "before", "Play/replaced.sav": "before"}
+    for name in ("account.sav", "replaced.sav"):
+        assert os.stat(f"{game}/Play/{name}").st_mode & 0o7777 == 0o640, name

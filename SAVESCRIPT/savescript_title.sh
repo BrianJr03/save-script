@@ -65,8 +65,10 @@ title_lines() {
 #     (the other app may never write it, and the game needs it), top-level files and links
 #     only the target has are removed.
 #   exact (the default when <src emu> = <dst emu> or TITLE_ALLOW_EMPTY=1, i.e. undo): the
-#     whole folder becomes an exact copy.
-# A folder the snapshot doesn't have is left as it is. Writes nothing else but, where the
+#     whole folder becomes an exact copy, and a title folder the snapshot doesn't have
+#     (<tid>_device made by a sync, say) is emptied, its .work too.
+# In keep-folders a title folder the snapshot doesn't have is left as it is. With
+# <src emu> = <dst emu> each file also gets its mode from the snapshot's manifest. Writes nothing else but, where the
 # app has them, their .work copies (refresh_work_copies); other games are never touched.
 # No force-stop, no pre-snapshot and no lock here: the caller stops nothing that is open,
 # takes the snapshot (it holds the removed files) and holds lock_snap. -> 0 done
@@ -143,12 +145,14 @@ restore_title_body() {
   rm -rf "$SRC"
   SRC=$rt_xt
 
-  : > "$W/roots"
+  : > "$W/roots"; : > "$W/temptied"
   for d in "$rt_key" "${rt_key}_device"; do
-    if [ $rt_empty = 1 ]; then
-      # Nothing to copy: the target's folders become empty ones, so the prune keeps them.
+    if [ ! -d "$SRC/$rt_droot/$d" ] && { [ $rt_empty = 1 ] || [ "$rt_mode" = exact ]; }; then
+      # Not in the snapshot: in an exact copy the target's folder becomes an empty one,
+      # so the prune keeps the folder and the app finds no save rather than a stale one.
       [ -d "$R/$rt_droot/$d" ] || [ -L "$R/$rt_droot/$d" ] || continue
       mkdir -p "$SRC/$rt_droot/$d" || { TITLE_WHY="cannot write $RUN"; return 1; }
+      printf '%s\n' "$rt_droot/$d" >> "$W/temptied"
     fi
     [ -d "$SRC/$rt_droot/$d" ] && printf '%s\n' "$rt_droot/$d" >> "$W/roots"
   done
@@ -169,10 +173,10 @@ restore_title_body() {
   TITLE_FILES=$RESTORED
   title_prune || { TITLE_WHY="${WHY:+unsafe target: $WHY, }could not remove $TITLE_GONE"; return 2; }
   fix_owners "$rt_demu"
+  # The app's own snapshot has each file's mode; fix_owners gave new files the folder's.
+  [ "$rt_semu" = "$rt_demu" ] && title_modes
   # An emptied folder copied nothing, so it has no plan line for refresh_work_copies.
-  if [ $rt_empty = 1 ]; then
-    while IFS= read -r d; do printf 'd\t0\t%s\t%s\n' "$rt_droot" "$d" >> "$W/plan"; done < "$W/roots"
-  fi
+  while IFS= read -r d; do printf 'd\t0\t%s\t%s\n' "$rt_droot" "$d" >> "$W/plan"; done < "$W/temptied"
   # refresh_work_copies finds each game folder from the save folder.
   printf '%s\n' "$rt_droot" > "$W/roots"
   refresh_work_copies || { TITLE_WHY="${WHY:+unsafe target: $WHY, }could not refresh a .work folder"; return 2; }
@@ -209,6 +213,17 @@ title_prune() {
       TITLE_REMOVED=$((TITLE_REMOVED + 1))
     done < "$W/tpx"
   done < "$W/roots"
+  return 0
+}
+
+# Gives each file of the title in $W/tmf (same app: no path rewrite) the mode the
+# manifest has for it, plain rwx modes only. Best effort, like the modified time.
+title_modes() {
+  awk -F '\t' '{ p = $0; for (i = 0; i < 6; i++) p = substr(p, index(p, "\t") + 1); print $6 "\t" p }' "$W/tmf" |
+    while IFS="$TAB" read -r tm_m tm_p; do
+      case $tm_m in [0-7][0-7][0-7]) ;; *) continue ;; esac
+      no_link_on_path "$tm_p" && [ -f "$R/$tm_p" ] && chmod "$tm_m" "$R/$tm_p" 2>/dev/null
+    done
   return 0
 }
 
