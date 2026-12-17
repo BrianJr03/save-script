@@ -14,9 +14,10 @@
 # Ledger, per group, never pruned: DEST/_sync/<id>.state, tab separated
 #   MEMBER <emu> <key> <title_hash of its save after the last sync, or ->
 #   LAST   <unix time> <src emu> <dst emu> <-presync snapshot id or ->
-#   STATE  <ok|pending|conflict|error> <reason or ->
+#   STATE  <ok|pending|conflict|error> <reason or -> [<target emu, for pending open>]
 # Reasons: pending open|busy; conflict - (both changed), undo or shrink (A17: after the
-# copy, the target's save would be under half its bytes); error <why>.
+# copy, the target's save would be under half its bytes); error <why>. The target field
+# (A19) tells the watcher whose app to wait for; older ledgers lack it.
 # Without a ledger (or one for other members) a group is not linked yet ("error
 # never_synced" in the output): only "sync request" copies, from the member the user
 # picked, and that starts the ledger. "sync request" with UNDO 1 instead of SRC puts the
@@ -26,12 +27,14 @@
 # UNDO 1, and optionally FORCE 1: copy even when it looks like a shrink (A17; ThorSM
 # sends it only after the user confirms its warning).
 #
-# sync <id> close (the watcher, after a close snapshot and while a group is pending):
-# the member whose live save differs from the ledger is the source. Both changed is a
-# conflict: nothing is copied. An open or restoring member makes it pending (retried by
-# the watcher once both are closed). Else: a -presync snapshot of the target, then
-# restore_title from the source's latest snapshot. A copy that would shrink the target's
-# save (sy_shrinks) is held as "conflict shrink" instead.
+# sync <id> close [retry] (the watcher, after a close snapshot, and "retry" while a group
+# is pending): the member whose live save differs from the ledger is the source. Both
+# changed is a conflict: nothing is copied. Only the target can make it pending (A19): it
+# is open (sy_open: a process below CLOSE_ADJ) or restoring.
+# The source never does: the copy comes from its latest (close) snapshot. Each close call
+# that stays pending logs a line, a retry only when the state changes. Else: a -presync
+# snapshot of the target, then restore_title from the source's latest snapshot. A copy
+# that would shrink the target's save (sy_shrinks) is held as "conflict shrink" instead.
 #
 # Output (sync request, sync status): savescript_sync.txt, tab separated
 #   SYNC   <unix time> <version> <plan|done|failed|status>
@@ -110,10 +113,11 @@ EOF
 # ---- ledger ----
 
 # $1 id -> SY_LED, SY_HA SY_HB (ledger hashes of SY_A SY_B), SY_LT SY_LS SY_LD SY_LP (LAST),
-# SY_ST SY_SR (STATE). -> 1 when there is no ledger for these members (not linked).
+# SY_ST SY_SR SY_SW (STATE, SY_SW the target it waits for or empty). -> 1 when there is no
+# ledger for these members (not linked).
 sy_ledger_read() {
   SY_LED=$R$DEST/_sync/$1.state
-  SY_HA=; SY_HB=; SY_LT=-; SY_LS=-; SY_LD=-; SY_LP=-; SY_ST=; SY_SR=-
+  SY_HA=; SY_HB=; SY_LT=-; SY_LS=-; SY_LD=-; SY_LP=-; SY_ST=; SY_SR=-; SY_SW=
   [ -f "$SY_LED" ] || return 1
   tr -d '\r' < "$SY_LED" > "$W/sy.led" 2>/dev/null || return 1
   while IFS="$TAB" read -r f1 f2 f3 f4 f5; do
@@ -127,26 +131,28 @@ sy_ledger_read() {
         valid_id "$f3" && valid_id "$f4" || continue
         SY_LT=$f2; SY_LS=$f3; SY_LD=$f4; SY_LP=${f5:--}
         valid_id "$SY_LP" || SY_LP=- ;;
-      STATE) SY_ST=$f2; SY_SR=${f3:--} ;;
+      STATE) SY_ST=$f2; SY_SR=${f3:--}; SY_SW=$f4 ;;
     esac
   done < "$W/sy.led"
   [ -n "$SY_HA" ] && [ -n "$SY_HB" ] || return 1
   case $SY_ST in ok|pending|conflict|error) ;; *) SY_ST=ok; SY_SR=- ;; esac
+  case $SY_SW in "$SY_A"|"$SY_B") ;; *) SY_SW= ;; esac
   return 0
 }
 
-# $1 state, $2 reason: writes SY_LED from SY_HA SY_HB SY_L* (a temp file, then a rename).
+# $1 state, $2 reason, $3 the target a pending open waits for: writes SY_LED from SY_HA
+# SY_HB SY_L* (a temp file, then a rename).
 sy_ledger_write() {
   mkdir -p "${SY_LED%/*}" 2>/dev/null
   {
     printf 'MEMBER\t%s\t%s\t%s\n' "$SY_A" "$SY_K" "${SY_HA:--}"
     printf 'MEMBER\t%s\t%s\t%s\n' "$SY_B" "$SY_K" "${SY_HB:--}"
     printf 'LAST\t%s\t%s\t%s\t%s\n' "$SY_LT" "$SY_LS" "$SY_LD" "$SY_LP"
-    printf 'STATE\t%s\t%s\n' "$1" "${2:--}"
+    printf 'STATE\t%s\t%s%s\n' "$1" "${2:--}" "${3:+$TAB$3}"
   } > "$SY_LED.tmp" 2>/dev/null && mv -f "$SY_LED.tmp" "$SY_LED" 2>/dev/null
   rc_=$?
   [ $rc_ = 0 ] || { rm -f "$SY_LED.tmp" 2>/dev/null; log "error sync ${SY_LED##*/} cannot write the ledger"; }
-  SY_ST=$1; SY_SR=${2:--}
+  SY_ST=$1; SY_SR=${2:--}; SY_SW=$3
   return $rc_
 }
 
@@ -156,7 +162,7 @@ sy_ledger_state() {
   [ -f "$SY_LED" ] || return 1
   awk -v s="$1" -v r="${2:--}" '$1 == "STATE" { next } { print } END { print "STATE\t" s "\t" r }' "$SY_LED" > "$SY_LED.tmp" 2>/dev/null &&
     mv -f "$SY_LED.tmp" "$SY_LED" 2>/dev/null || { rm -f "$SY_LED.tmp" 2>/dev/null; return 1; }
-  SY_ST=$1; SY_SR=${2:--}
+  SY_ST=$1; SY_SR=${2:--}; SY_SW=
 }
 
 # $1 why: STATE error (hashes kept), logged once per reason, error posted after a start
@@ -206,7 +212,8 @@ sy_restoring() {
 }
 
 # True when emu $1's app is open (a process of it, or a <package>:<name> one, below
-# CLOSE_ADJ, as the watcher's app_state) or being restored. -> SY_OPEN = open|restoring.
+# CLOSE_ADJ: app_state 1 or 2 in the watcher, so also one left visible on the other
+# screen) or being restored (A19). -> SY_OPEN = open|restoring.
 sy_open() {
   SY_OPEN=
   if sy_restoring "$1"; then SY_OPEN=restoring; return 0; fi
@@ -264,7 +271,8 @@ sy_shrinks() {
 }
 
 # Copies SY_K from SY_SRC's latest snapshot into SY_DST, with the snapshot lock held and
-# both apps closed. $1 is the reason for a fresh source snapshot (close|manual).
+# the target closed (the source may run: A19). $1 is the reason for a fresh source snapshot
+# (close|manual).
 # -> 0 done (ledger ok), 1 failed (SY_WHY), 4 target opened, 5 target changed meanwhile,
 # 6 held as a shrink (A17, not with SY_FORCE=1; a target without a save never is).
 sy_copy() {
@@ -367,11 +375,8 @@ sy_close_locked() {
   fi
   if [ $sy_ca = 1 ]; then SY_SRC=$SY_A; SY_DST=$SY_B; else SY_SRC=$SY_B; SY_DST=$SY_A; fi
   if [ $sy_ca = 1 ] && [ $sy_cb = 1 ]; then sy_conflict; return 0; fi
-  for sy_e in "$SY_DST" "$SY_SRC"; do
-    sy_open "$sy_e" || continue
-    sy_pending_open "$sy_e"
-    return 0
-  done
+  # A19: only the target waits; the source's close snapshot is what gets copied.
+  if sy_open "$SY_DST"; then sy_pending_open "$SY_DST"; return 0; fi
   sy_copy close
   case $? in
     0) return 0 ;;
@@ -390,10 +395,15 @@ sy_conflict() {
   sy_note "${1:-conflict}"
 }
 
-# Emu $1 is open: pending, logged and posted once.
+# Target $1 is open: pending (with $1 for the watcher's retry), posted once. Logged on
+# each close call, and on a retry only when the state changes (A19).
 sy_pending_open() {
-  [ "$SY_ST $SY_SR" = "pending open" ] && return 0
-  sy_ledger_write pending open
+  if [ "$SY_ST $SY_SR" = "pending open" ]; then
+    [ "$SY_SW" = "$1" ] || sy_ledger_write pending open "$1"
+    [ "$SY_RETRY" = 1 ] || log "skip sync $SY_ID $1 open"
+    return 0
+  fi
+  sy_ledger_write pending open "$1"
   log "skip sync $SY_ID $1 open"
   sy_note pending
 }
@@ -420,10 +430,8 @@ sync_request() {
   if [ "$sy_src" = "$SY_A" ]; then SY_SRC=$SY_A; SY_DST=$SY_B
   elif [ "$sy_src" = "$SY_B" ]; then SY_SRC=$SY_B; SY_DST=$SY_A
   else sy_fail bad-src; return 2; fi
-  for sy_e in "$SY_DST" "$SY_SRC"; do
-    sy_open "$sy_e" || continue
-    log "skip sync $SY_ID $sy_e open"; sy_fail open; return 1
-  done
+  # A19: only an open target refuses; the source's save comes from a snapshot.
+  if sy_open "$SY_DST"; then log "skip sync $SY_ID $SY_DST open"; sy_fail open; return 1; fi
   emu_spec "$SY_DST" && ! not_installed "$PKG" || { sy_fail "not-installed:$SY_DST"; return 1; }
   case $(sy_hash "$SY_SRC" live) in -) sy_fail "no-save:$SY_SRC"; return 1 ;; '?') sy_fail "unreadable:$SY_SRC"; return 1 ;; esac
   if [ "$1" = plan ]; then sy_out plan; say "sync plan: $SY_ID $SY_K $SY_SRC -> $SY_DST"; return 0; fi
@@ -543,13 +551,14 @@ sy_out_group() {
 # ---- the command ----
 
 cmd_sync() {
-  SY_FAIL=; SY_NOTED=0; SY_FORCE=0
+  SY_FAIL=; SY_NOTED=0; SY_FORCE=0; SY_RETRY=0
   case $1 in
     status) SY_ID=; sy_out status; say "sync status written to $SY_OUT"; return 0 ;;
     request) sync_request "$2" ;;
     *)
       case $1 in ''|*[!a-z0-9]*) say "sync failed: give a group id"; return 2 ;; esac
       [ "$2" = close ] || { say "sync failed: '$2' is not close"; return 2; }
+      case $3 in '') ;; retry) SY_RETRY=1 ;; *) say "sync failed: '$3' is not retry"; return 2 ;; esac
       sync_close "$1" ;;
   esac
 }
@@ -567,8 +576,9 @@ sync_watch_conf() {
   done
 }
 
+# $1 group, $2 retry or nothing.
 sy_watch_run() {
-  SAVESCRIPT_WATCHER=$$ SAVESCRIPT_HERE=$HERE "$SH" "$RUND/savescript_ctl.sh" sync "$1" close < /dev/null > /dev/null 2>&1
+  SAVESCRIPT_WATCHER=$$ SAVESCRIPT_HERE=$HERE "$SH" "$RUND/savescript_ctl.sh" sync "$1" close $2 < /dev/null > /dev/null 2>&1
 }
 
 # After each close snapshot of emu $1 (written or unchanged, A11): each group it is in.
@@ -578,20 +588,26 @@ sync_watch_close() {
   while IFS= read -r sy_g; do sy_watch_run "$sy_g"; done < "$W/sy.close"
 }
 
-# Every check: a pending group is tried again once both apps are closed and their close
-# snapshots are done.
+# Every check: a pending group is tried again once its target (the ledger's STATE target,
+# A19) has no process below CLOSE_ADJ (app_state 0) and is not restoring. Whether the
+# source runs doesn't matter. A member whose close snapshot is still due (SETTLE) waits
+# for it: that snapshot runs "sync <id> close" itself. Without a target (pending busy, or
+# a ledger from before A19) either member will do; the retry then records the target.
 sync_watch_retry() {
   [ -s "$WS/sync.groups" ] || return 0
   storage_ready || return 0
   awk -F '\t' '$2 == "valid" { print $1, $3, $4 }' "$WS/sync.groups" > "$W/sy.retry"
   while read -r sy_g sy_a sy_b; do
-    sed -n "s/^STATE$TAB\([a-z]*\).*/\1/p" "$R$DEST/_sync/$sy_g.state" 2>/dev/null | grep -qx pending || continue
-    sy_busy=0
-    for sy_e in "$sy_a" "$sy_b"; do
-      [ -f "$WS/$sy_e.open" ] || [ -f "$WS/$sy_e.closed" ] || restoring "$sy_e" && { sy_busy=1; break; }
-      emu_spec "$sy_e" || { sy_busy=1; break; }
-      app_state "$PKG" || { sy_busy=1; break; }
+    sy_t=$(awk -F '\t' '$1 == "STATE" { s = $2; t = $4 } END { if (s == "pending") print (t == "" ? "-" : t) }' "$R$DEST/_sync/$sy_g.state" 2>/dev/null)
+    [ -n "$sy_t" ] || continue
+    [ -f "$WS/$sy_a.closed" ] || [ -f "$WS/$sy_b.closed" ] && continue
+    case $sy_t in "$sy_a"|"$sy_b") sy_wait=$sy_t ;; *) sy_wait="$sy_a $sy_b" ;; esac
+    for sy_e in $sy_wait; do
+      restoring "$sy_e" && continue
+      emu_spec "$sy_e" || continue
+      app_state "$PKG" || continue
+      sy_watch_run "$sy_g" retry
+      break
     done
-    [ $sy_busy = 0 ] && sy_watch_run "$sy_g"
   done < "$W/sy.retry"
 }

@@ -22,7 +22,7 @@
 #   appbackup|apprestore request
 #                      back up or restore the app in savescript_app_request.txt
 #   prune [emu|all]    apply KEEP, KEEP_DAILY and the pre-restore rule (savescript_restore.sh)
-#   sync <id> close | sync request [plan] | sync status
+#   sync <id> close [retry] | sync request [plan] | sync status
 #                      save sync between the Switch 2 ports (savescript_sync.sh)
 #   start              start the background watcher (savescript_watch.sh), replacing a running one
 #   stop               stop it
@@ -903,7 +903,7 @@ main() {
     now) detect_tools; cmd_now "$2" "$3" ;;
     start|stop|uninstall) detect_tools; need_service_lib "$1" && "cmd_$1" ;;
     autostart) detect_tools; need_service_lib autostart && cmd_autostart "$2" ;;
-    *) echo "usage: savescript_ctl.sh now [emu|all] [reason] | list [emu] | report | games [emu|all] | restore <emu> <id> | move <src emu> <id> <key> <dst emu> <container> [plan] [profile=<a>:<b>] | export <emu> <id> | import <file> [plan] [as=<emu>] [profile=<id>] | applist | appbackup request | apprestore request | prune [emu|all] | sync <id> close | sync request [plan] | sync status | start | stop | autostart on|off | uninstall"; return 2 ;;
+    *) echo "usage: savescript_ctl.sh now [emu|all] [reason] | list [emu] | report | games [emu|all] | restore <emu> <id> | move <src emu> <id> <key> <dst emu> <container> [plan] [profile=<a>:<b>] | export <emu> <id> | import <file> [plan] [as=<emu>] [profile=<id>] | applist | appbackup request | apprestore request | prune [emu|all] | sync <id> close [retry] | sync request [plan] | sync status | start | stop | autostart on|off | uninstall"; return 2 ;;
   esac
   rc=$?
   trim_log
