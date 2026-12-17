@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from harness import RUN
+from harness import REAL_TAR, RUN
 
 BN_PKG = "dev.bananative.android"
 AW_PKG = "dev.asterwake.android"
@@ -511,3 +511,61 @@ def test_never_synced_group_in_status(nx):
     out = sync_txt(nx)
     assert ["GROUP", "g1", "error", "never_synced"] in out
     assert ["LAST", "g1", "-", "-", "-", "-"] in out
+
+
+# ---- notifications (#113) ----
+
+def posts(device):
+    return [c for c in device.cmd_calls() if "savescript_sync_g1" in c]
+
+
+def test_notifies_start_and_done(linked):
+    nx = linked
+    n = len(posts(nx))
+    play(nx, BN_PKG, "bn2")
+    nx.run("now", "bananative", "close")
+    assert nx.run("sync", "g1", "close").returncode == 0
+    new = posts(nx)[n:]
+    assert len(new) == 2, new
+    assert "Wait before opening Asterwake" in new[0] and "is ready in Asterwake" in new[1]
+
+
+def test_notifies_pending_and_conflict(linked):
+    nx = linked
+    n = len(posts(nx))
+    play(nx, BN_PKG, "bn2")
+    is_open(nx, AW_PKG, AW_PID)
+    nx.run("sync", "g1", "close")
+    nx.run("sync", "g1", "close")
+    new = posts(nx)[n:]
+    assert len(new) == 1 and "Close Asterwake to get your latest save" in new[0], new
+    nx.gone(AW_PKG)
+    play(nx, AW_PKG, "aw2")
+    nx.run("sync", "g1", "close")
+    assert "different progress in both apps" in posts(nx)[-1]
+
+
+def test_notifies_error_after_pending(linked):
+    nx = linked
+    play(nx, BN_PKG, "bn2")
+    is_open(nx, AW_PKG, AW_PID)
+    nx.run("sync", "g1", "close")
+    nx.gone(AW_PKG)
+    # The snapshot can't be unpacked: the copy is refused, nothing changes.
+    nx.shim("tar", f'case "$*" in *{RUN}/probe.*) exec "{REAL_TAR}" "$@" ;; *-x*) exit 2 ;; esac\nexec "{REAL_TAR}" "$@"\n')
+    aw = tree_md5(nx, AW_PKG)
+    assert nx.run("sync", "g1", "close").returncode == 1, nx.log()
+    assert tree_md5(nx, AW_PKG) == aw
+    assert ledger(nx)["STATE"][0] == "error"
+    assert "didn't sync" in posts(nx)[-1]
+
+
+def test_no_post_when_sync_notify_is_off(linked):
+    nx = linked
+    conf(nx, extra="SYNC_NOTIFY=0\n")
+    n = len(nx.cmd_calls())
+    play(nx, BN_PKG, "bn2")
+    nx.run("now", "bananative", "close")
+    assert nx.run("sync", "g1", "close").returncode == 0
+    assert progress(nx, AW_PKG) == "bn2 progress"
+    assert nx.cmd_calls()[n:] == []

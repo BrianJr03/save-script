@@ -169,22 +169,17 @@ sy_open() {
   return 1
 }
 
-# ---- notifications (savescript_notify.sh, #113; none without it) ----
+# ---- notifications (sync_notify in savescript_notify.sh, #113; none without it) ----
 
-# $1 start|done|conflict|pending, then SY_ID SY_SRC SY_DST SY_K.
+# $1 start|pending|done|conflict|error, for SY_ID SY_SRC SY_DST SY_K. SY_NOTED: a start
+# or pending was posted, so a failure after it posts error.
 sy_note() {
-  if command -v sync_notify > /dev/null 2>&1; then
-    sync_notify "$1" "$SY_ID" "$SY_SRC" "$SY_DST" "$SY_K" > /dev/null 2>&1
-  elif command -v ss_notify > /dev/null 2>&1; then
-    case $1 in
-      start) ss_notify "savescript_sync_$SY_ID" "Syncing $SY_K" "Wait before opening $SY_DST" ;;
-      done) ss_notify "savescript_sync_$SY_ID" "" "$SY_K is ready in $SY_DST" ;;
-      conflict) ss_notify "savescript_sync_$SY_ID" "" "$SY_K has different progress in both apps. Choose in ThorSM." ;;
-      pending) ss_notify "savescript_sync_$SY_ID" "$SY_K" "Close $SY_DST to get your latest save" ;;
-    esac > /dev/null 2>&1
-  fi
+  case $1 in start|pending) SY_NOTED=1 ;; esac
+  command -v sync_notify > /dev/null 2>&1 && sync_notify "$1" "$SY_ID" "$SY_SRC" "$SY_DST" "$SY_K" > /dev/null 2>&1
   return 0
 }
+
+sy_note_error() { [ "$SY_NOTED" = 1 ] && sy_note error; return 0; }
 
 # ---- the copy ----
 
@@ -255,6 +250,7 @@ sync_close() {
   sy_load "$SY_ID" "$W/sy.groups"
   case $? in 0) ;; 1) log "error sync $SY_ID $SY_WHY"; return 1 ;; *) return 0 ;; esac
   sy_ledger_read "$SY_ID" || return 0
+  [ "$SY_ST $SY_SR" = "pending open" ] && SY_NOTED=1
   if ! lock_snap; then
     [ "$SY_ST" = conflict ] || [ "$SY_ST $SY_SR" = "pending busy" ] || sy_ledger_write pending busy
     return 3
@@ -267,7 +263,7 @@ sync_close() {
 
 sy_close_locked() {
   sy_la=$(sy_hash "$SY_A" live); sy_lb=$(sy_hash "$SY_B" live)
-  if [ "$sy_la" = '?' ] || [ "$sy_lb" = '?' ]; then SY_WHY=unreadable; log "error sync $SY_ID $SY_WHY"; sy_ledger_write error "$SY_WHY"; return 1; fi
+  if [ "$sy_la" = '?' ] || [ "$sy_lb" = '?' ]; then SY_WHY=unreadable; log "error sync $SY_ID $SY_WHY"; sy_ledger_write error "$SY_WHY"; sy_note_error; return 1; fi
   sy_ca=0; [ "$sy_la" != "$SY_HA" ] && sy_ca=1
   sy_cb=0; [ "$sy_lb" != "$SY_HB" ] && sy_cb=1
   if [ $sy_ca = 0 ] && [ $sy_cb = 0 ]; then
@@ -298,6 +294,7 @@ sy_close_locked() {
   esac
   log "error sync $SY_ID $SY_WHY"
   sy_ledger_write error "$SY_WHY"
+  sy_note_error
   return 1
 }
 
@@ -345,9 +342,10 @@ sync_request() {
   unlock_snap
   case $sy_crc in
     0) sy_out done; say "sync: $SY_K copied from $SY_SRC to $SY_DST"; return 0 ;;
-    4) log "skip sync $SY_ID $SY_DST open"; sy_fail open; return 1 ;;
+    4) log "skip sync $SY_ID $SY_DST open"; sy_note_error; sy_fail open; return 1 ;;
   esac
   log "error sync $SY_ID $SY_WHY"
+  sy_note_error
   sy_fail "$SY_WHY"
   return 1
 }
@@ -442,7 +440,7 @@ sy_out_group() {
 # ---- the command ----
 
 cmd_sync() {
-  SY_FAIL=
+  SY_FAIL=; SY_NOTED=0
   case $1 in
     status) SY_ID=; sy_out status; say "sync status written to $SY_OUT"; return 0 ;;
     request) sync_request "$2" ;;
