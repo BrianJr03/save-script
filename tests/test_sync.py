@@ -4,6 +4,7 @@ the watcher's hooks. Banana Native and Asterwake keep one folder per title id (p
 import hashlib
 import os
 import re
+import shutil
 import time
 
 import pytest
@@ -81,9 +82,9 @@ def sync_txt(device):
     return [line.split("\t") for line in device.read(os.path.join(device.here, "savescript_sync.txt")).splitlines()]
 
 
-def request(device, src, gid="g1", plan=False):
+def request(device, src, gid="g1", plan=False, force=False):
     with open(os.path.join(device.here, "savescript_sync_request.txt"), "w") as f:
-        f.write(f"GROUP\t{gid}\n" + ("UNDO\t1\n" if src == "undo" else f"SRC\t{src}\n"))
+        f.write(f"GROUP\t{gid}\n" + ("UNDO\t1\n" if src == "undo" else f"SRC\t{src}\n") + ("FORCE\t1\n" if force else ""))
     return device.run("sync", "request", *(["plan"] if plan else []))
 
 
@@ -148,7 +149,7 @@ def test_request_links_the_group(linked):
     assert led["STATE"] == ["ok", "-"]
     assert led["bananative"] == led["asterwake"] != "-"
     assert led["LAST"][1:] == ["bananative", "asterwake", pre[0]]
-    assert re.search(rf" sync g1 {TID} bananative -> asterwake pre={pre[0]} files=\d+$", nx.log(), re.M)
+    assert re.search(rf" sync g1 {TID} bananative -> asterwake pre={pre[0]} files=\d+ kept=\d+$", nx.log(), re.M)
     out = sync_txt(nx)
     assert out[0][0] == "SYNC" and out[0][3] == "done"
     assert ["GROUP", "g1", "ok", "-"] in out
@@ -181,7 +182,7 @@ def test_push_on_close(linked):
     assert nx.run("sync", "g1", "close").returncode == 0, nx.log()
     assert progress(nx, AW_PKG) == "bn2 progress"
     assert progress(nx, AW_PKG, TID + ".work") == "bn2 progress"
-    assert len(re.findall(rf" sync g1 {TID} bananative -> asterwake pre=\S+-presync files=\d+$", nx.log(), re.M)) == 2
+    assert len(re.findall(rf" sync g1 {TID} bananative -> asterwake pre=\S+-presync files=\d+ kept=\d+$", nx.log(), re.M)) == 2
     assert ledger(nx)["STATE"] == ["ok", "-"]
     # The other way round too.
     play(nx, AW_PKG, "aw3")
@@ -189,7 +190,7 @@ def test_push_on_close(linked):
     assert nx.run("sync", "g1", "close").returncode == 0, nx.log()
     assert progress(nx, BN_PKG) == "aw3 progress"
     assert progress(nx, BN_PKG, OTHER) == "bn-other progress"
-    assert re.search(rf" sync g1 {TID} asterwake -> bananative pre=\S+-presync files=\d+$", nx.log(), re.M)
+    assert re.search(rf" sync g1 {TID} asterwake -> bananative pre=\S+-presync files=\d+ kept=\d+$", nx.log(), re.M)
 
 
 def test_no_ping_pong(linked):
@@ -720,3 +721,161 @@ def test_undo_of_the_first_link_empties_the_game(linked):
     assert progress(nx, BN_PKG) == "bn1 progress"
     assert re.search(rf" sync g1 {TID} undo asterwake pre=\S+ files=0$", nx.log(), re.M)
     assert ledger(nx)["STATE"] == ["conflict", "undo"]
+
+
+# ---- shrink hold (#117, A17) ----
+
+KB = 1024
+
+
+def mkw_save(device, pkg, text, play_kb=1400, reenactors_kb=None):
+    """Mario Kart World's layout: Play/ always, Reenactors/ only after races were saved."""
+    device.put(f"{saves(pkg)}/{TID}/Play/account.sav", f"{text} account".ljust(play_kb * KB, "."))
+    if reenactors_kb is not None:
+        device.put(f"{saves(pkg)}/{TID}/Reenactors/record_list.sav", f"{text} records".ljust(reenactors_kb * KB, "."))
+
+
+def mkw_linked(nx):
+    """Banana Native has played Mario Kart World (Play 0.86 MB, Reenactors 9.4 MB), linked
+    into an Asterwake that had no save of it."""
+    for folder in (TID, TID + ".work", TID + "_device", TID + "_device.work"):
+        shutil.rmtree(nx.dev(f"{saves(BN_PKG)}/{folder}"))
+    mkw_save(nx, BN_PKG, "bn1", play_kb=860, reenactors_kb=9400)
+    assert request(nx, "bananative").returncode == 0, (nx.log(), sync_txt(nx))
+    shutil.rmtree(nx.dev(f"{saves(AW_PKG)}/{TID}"))
+    return nx
+
+
+def account(device, pkg):
+    return device.read(device.dev(f"{saves(pkg)}/{TID}/Play/account.sav")).rstrip(".")
+
+
+def assert_held(device, bn):
+    assert tree_md5(device, BN_PKG) == bn
+    assert ledger(device)["STATE"] == ["conflict", "shrink"]
+    assert re.search(rf" warn sync g1 {TID} shrink$", device.log(), re.M)
+    assert "different progress in both apps" in posts(device)[-1]
+
+
+def test_fresh_save_keeps_the_other_folder_and_copies(nx):
+    # The Thor report: Asterwake starts the game fresh (Play only, 1.4 MB). With the
+    # target's Reenactors kept (#118) it ends at 10.8 MB of 10.2, so the sync copies.
+    mkw_linked(nx)
+    mkw_save(nx, AW_PKG, "aw fresh")
+    assert nx.run("now", "asterwake", "close").returncode == 0
+    assert nx.run("sync", "g1", "close").returncode == 0, nx.log()
+    assert account(nx, BN_PKG) == "aw fresh account"
+    assert os.path.getsize(nx.dev(f"{saves(BN_PKG)}/{TID}/Reenactors/record_list.sav")) == 9400 * KB
+    assert ledger(nx)["STATE"] == ["ok", "-"]
+    assert re.search(rf" sync g1 {TID} asterwake -> bananative pre=\S+-presync files=\d+ kept=1$", nx.log(), re.M)
+    assert not re.search(r" warn sync .* shrink$", nx.log(), re.M)
+
+
+def test_fresh_save_replacing_the_big_folder_is_held(nx):
+    # Asterwake's fresh save has its own small Reenactors: the copy would leave 1.4 MB of 10.2.
+    mkw_linked(nx)
+    mkw_save(nx, AW_PKG, "aw fresh", reenactors_kb=4)
+    bn = tree_md5(nx, BN_PKG)
+    n = len(posts(nx))
+    assert nx.run("now", "asterwake", "close").returncode == 0
+    snaps = nx.snaps("bananative")
+    for _ in range(2):
+        assert nx.run("sync", "g1", "close").returncode == 0, nx.log()
+    assert_held(nx, bn)
+    assert nx.snaps("bananative") == snaps
+    assert len(re.findall(rf" warn sync g1 {TID} shrink$", nx.log(), re.M)) == 1
+    assert len(posts(nx)) == n + 1
+    # A request without FORCE holds too.
+    assert request(nx, "asterwake").returncode == 1
+    assert ["GROUP", "g1", "error", "shrink"] in sync_txt(nx)
+    assert tree_md5(nx, BN_PKG) == bn and nx.snaps("bananative") == snaps
+
+
+def test_size_only_shrink_is_held(linked):
+    nx = linked
+    nx.put(f"{saves(BN_PKG)}/{TID}/0/progress.sav", "bn2 big".ljust(100 * KB, "."))
+    nx.run("now", "bananative", "close")
+    assert nx.run("sync", "g1", "close").returncode == 0, nx.log()
+    assert ledger(nx)["STATE"] == ["ok", "-"]
+    # Same folders, but Asterwake's save is now under half the size.
+    nx.put(f"{saves(AW_PKG)}/{TID}/0/progress.sav", "aw2 small".ljust(10 * KB, "."))
+    bn = tree_md5(nx, BN_PKG)
+    nx.run("now", "asterwake", "close")
+    assert nx.run("sync", "g1", "close").returncode == 0, nx.log()
+    assert_held(nx, bn)
+
+
+def test_force_copies_a_shrink(linked):
+    nx = linked
+    nx.put(f"{saves(BN_PKG)}/{TID}/0/progress.sav", "bn2 big".ljust(100 * KB, "."))
+    nx.put(f"{saves(BN_PKG)}/{TID}/Extra/more.sav", "bn2 extra")
+    nx.run("now", "bananative", "close")
+    nx.run("sync", "g1", "close")
+    shutil.rmtree(nx.dev(f"{saves(AW_PKG)}/{TID}/Extra"))
+    nx.put(f"{saves(AW_PKG)}/{TID}/0/progress.sav", "aw2 small")
+    nx.run("now", "asterwake", "close")
+    nx.run("sync", "g1", "close")
+    assert ledger(nx)["STATE"] == ["conflict", "shrink"]
+    # The user confirms the warning in ThorSM.
+    assert request(nx, "asterwake", force=True).returncode == 0, (nx.log(), sync_txt(nx))
+    assert progress(nx, BN_PKG) == "aw2 small"
+    assert ledger(nx)["STATE"] == ["ok", "-"]
+    assert ["GROUP", "g1", "ok", "-"] in sync_txt(nx)
+
+
+def test_first_link_into_an_empty_target_is_not_a_shrink(nx):
+    # Asterwake has no save of the game; Banana Native's is a big one.
+    mkw_save(nx, BN_PKG, "bn1", reenactors_kb=9400)
+    assert request(nx, "bananative").returncode == 0, (nx.log(), sync_txt(nx))
+    assert ledger(nx)["STATE"] == ["ok", "-"]
+    assert os.path.exists(nx.dev(f"{saves(AW_PKG)}/{TID}/Reenactors/record_list.sav"))
+    assert not re.search(r" warn sync .* shrink$", nx.log(), re.M)
+
+
+def test_first_link_onto_a_bigger_save_is_held_without_a_ledger(nx):
+    mkw_save(nx, BN_PKG, "bn1", play_kb=860, reenactors_kb=9400)
+    mkw_save(nx, AW_PKG, "aw1", reenactors_kb=4)
+    bn = tree_md5(nx, BN_PKG)
+    assert request(nx, "asterwake").returncode == 1
+    assert ["GROUP", "g1", "error", "shrink"] in sync_txt(nx)
+    assert tree_md5(nx, BN_PKG) == bn and nx.snaps("bananative") == []
+    assert not os.path.exists(nx.dev(f"{DEST}/_sync/g1.state"))
+    assert re.search(rf" warn sync g1 {TID} shrink$", nx.log(), re.M)
+
+
+def test_work_copies_are_not_compared(linked):
+    nx = linked
+    # A big .work folder (and a folder only in it) in Banana Native is not its save.
+    nx.put(f"{saves(BN_PKG)}/{TID}.work/Big/big.sav", "x" * (100 * KB))
+    play(nx, AW_PKG, "aw2")
+    nx.run("now", "asterwake", "close")
+    assert nx.run("sync", "g1", "close").returncode == 0, nx.log()
+    assert progress(nx, BN_PKG) == "aw2 progress"
+    assert ledger(nx)["STATE"] == ["ok", "-"]
+
+
+def test_undo_is_not_checked_for_a_shrink(linked):
+    nx = linked
+    nx.put(f"{saves(BN_PKG)}/{TID}/0/progress.sav", "bn2 big".ljust(100 * KB, "."))
+    nx.put(f"{saves(BN_PKG)}/{TID}/Extra/more.sav", "bn2 extra")
+    nx.run("now", "bananative", "close")
+    assert nx.run("sync", "g1", "close").returncode == 0, nx.log()
+    assert progress(nx, AW_PKG).startswith("bn2 big")
+    # Undo puts back the smaller save from before, without the Extra folder.
+    assert request(nx, "undo").returncode == 0, (nx.log(), sync_txt(nx))
+    assert progress(nx, AW_PKG) == "bn1 progress"
+    assert not os.path.exists(nx.dev(f"{saves(AW_PKG)}/{TID}/Extra/more.sav"))
+    assert ledger(nx)["STATE"] == ["conflict", "undo"]
+    assert not re.search(r" warn sync .* shrink$", nx.log(), re.M)
+
+
+def test_a_normal_sync_still_copies(linked):
+    nx = linked
+    nx.put(f"{saves(AW_PKG)}/{TID}/0/progress.sav", "aw2 a little smaller")
+    nx.put(f"{saves(AW_PKG)}/{TID}/New/added.sav", "aw2 new folder")
+    nx.run("now", "asterwake", "close")
+    assert nx.run("sync", "g1", "close").returncode == 0, nx.log()
+    assert progress(nx, BN_PKG) == "aw2 a little smaller"
+    assert os.path.exists(nx.dev(f"{saves(BN_PKG)}/{TID}/New/added.sav"))
+    assert ledger(nx)["STATE"] == ["ok", "-"]
+    assert not re.search(r" warn sync .* shrink$", nx.log(), re.M)

@@ -15,16 +15,23 @@
 #   MEMBER <emu> <key> <title_hash of its save after the last sync, or ->
 #   LAST   <unix time> <src emu> <dst emu> <-presync snapshot id or ->
 #   STATE  <ok|pending|conflict|error> <reason or ->
+# Reasons: pending open|busy; conflict - (both changed), undo or shrink (A17: after the
+# copy, the target's save would be under half its bytes); error <why>.
 # Without a ledger (or one for other members) a group is not linked yet ("error
 # never_synced" in the output): only "sync request" copies, from the member the user
 # picked, and that starts the ledger. "sync request" with UNDO 1 instead of SRC puts the
 # title back in LAST's target from LAST's -presync snapshot (sy_undo).
 #
+# Request file savescript_sync_request.txt, tab separated: GROUP <id>, then SRC <emu> or
+# UNDO 1, and optionally FORCE 1: copy even when it looks like a shrink (A17; ThorSM
+# sends it only after the user confirms its warning).
+#
 # sync <id> close (the watcher, after a close snapshot and while a group is pending):
 # the member whose live save differs from the ledger is the source. Both changed is a
 # conflict: nothing is copied. An open or restoring member makes it pending (retried by
 # the watcher once both are closed). Else: a -presync snapshot of the target, then
-# restore_title from the source's latest snapshot.
+# restore_title from the source's latest snapshot. A copy that would shrink the target's
+# save (sy_shrinks) is held as "conflict shrink" instead.
 #
 # Output (sync request, sync status): savescript_sync.txt, tab separated
 #   SYNC   <unix time> <version> <plan|done|failed|status>
@@ -234,9 +241,32 @@ sy_hash() {
   printf '%s\n' "$sy_h"
 }
 
+# $1 emu, $2 snapshot id|live -> $3: "<bytes or ->\t<path below the save folder>" for each
+# file of SY_K's save (title_hash's lines: <tid>/ and <tid>_device/, never the .work copies).
+sy_files() {
+  sy_sh=$(title_hash "$1" "$2" "$SY_K" 2>/dev/null) || return 1
+  if [ "$sy_sh" = - ]; then : > "$3"; return 0; fi
+  awk -F '\t' '{ print ($1 ~ /^[0-9]+$/ ? $1 : "-") "\t" $3 }' "$W/thn" > "$3"
+}
+
+# A17: true when copying snapshot $1 of SY_SRC (keep-folders, #118) would leave SY_DST's
+# live save under half its bytes now. What stays of the target: its files in a folder
+# (<tid>, <tid>_device) the snapshot lacks, or in a top-level folder of one that the
+# snapshot lacks. Skipped without sizes. -> 0 shrink, 1 not, 2 unreadable.
+sy_shrinks() {
+  sy_files "$SY_SRC" "$1" "$W/sy.ss" && sy_files "$SY_DST" live "$W/sy.sd" || return 2
+  awk -F '\t' '
+    { n = split($2, p, "/") }
+    $1 == "-" { u = 1 }
+    FILENAME == ARGV[1] { r[p[1]] = 1; t[p[1] "/" p[2]] = 1; sb += $1; next }
+    { db += $1; if (!(p[1] in r) || (n >= 3 && !((p[1] "/" p[2]) in t))) kb += $1 }
+    END { exit !(!u && (sb + kb) * 2 < db) }' "$W/sy.ss" "$W/sy.sd"
+}
+
 # Copies SY_K from SY_SRC's latest snapshot into SY_DST, with the snapshot lock held and
 # both apps closed. $1 is the reason for a fresh source snapshot (close|manual).
-# -> 0 done (ledger ok), 1 failed (SY_WHY), 4 target opened, 5 target changed meanwhile.
+# -> 0 done (ledger ok), 1 failed (SY_WHY), 4 target opened, 5 target changed meanwhile,
+# 6 held as a shrink (A17, not with SY_FORCE=1; a target without a save never is).
 sy_copy() {
   emu_spec "$SY_DST" && ! not_installed "$PKG" || { SY_WHY=not-installed:$SY_DST; return 1; }
   if sy_excluded "$SY_SRC" || sy_excluded "$SY_DST"; then SY_WHY="excluded files"; return 1; fi
@@ -253,6 +283,10 @@ sy_copy() {
     sy_sid=$(latest_id "$SY_SRC")
     [ -n "$sy_sid" ] && [ "$(sy_hash "$SY_SRC" "$sy_sid")" = "$sy_live" ] || { SY_WHY=no-snapshot:$SY_SRC; return 1; }
   fi
+  if [ "$SY_FORCE" != 1 ] && [ "$SY_DST_H" != - ]; then
+    sy_shrinks "$sy_sid"
+    case $? in 0) return 6 ;; 1) ;; *) SY_WHY=unreadable:$SY_DST; return 1 ;; esac
+  fi
   sy_note start
   MARKER=$R$RUN/restoring.$SY_DST
   echo $$ > "$MARKER"
@@ -267,10 +301,10 @@ sy_copy() {
   # The snapshot took a while: the user may have opened the target meanwhile.
   if sy_open "$SY_DST"; then rm -f "$MARKER"; MARKER=; return 4; fi
   TITLE_FILES=; TITLE_WHY=; SY_PRE=0
-  TITLE_PRECHECK=sy_precheck
+  TITLE_PRECHECK=sy_precheck; TITLE_MODE=keep-folders
   restore_title "$SY_SRC" "$sy_sid" "$SY_DST" "$SY_K"
   sy_rc=$?
-  TITLE_PRECHECK=
+  TITLE_PRECHECK=; TITLE_MODE=
   rm -f "$MARKER"; MARKER=
   case $sy_rc:$SY_PRE in
     0:*) ;;
@@ -286,7 +320,7 @@ sy_copy() {
   if [ "$SY_SRC" = "$SY_A" ]; then SY_HA=$sy_live; SY_HB=$sy_dh; else SY_HB=$sy_live; SY_HA=$sy_dh; fi
   SY_LT=$(date +%s); SY_LS=$SY_SRC; SY_LD=$SY_DST; SY_LP=$sy_pre
   sy_ledger_write ok - || { SY_WHY="ledger-write pre=$sy_pre"; return 1; }
-  log "sync $SY_ID $SY_K $SY_SRC -> $SY_DST pre=$sy_pre files=$sy_files"
+  log "sync $SY_ID $SY_K $SY_SRC -> $SY_DST pre=$sy_pre files=$sy_files kept=${TITLE_KEPT:-0}"
   sy_note done
   prune_emu "$SY_DST" quiet
   return 0
@@ -343,13 +377,16 @@ sy_close_locked() {
     0) return 0 ;;
     4) sy_pending_open "$SY_DST"; return 0 ;;
     5) sy_conflict; return 0 ;;
+    6) sy_conflict shrink; return 0 ;;
   esac
   sy_error "$SY_WHY"
 }
 
+# $1 reason (- or shrink). $2 non-zero: the group is not linked yet (a first request), so
+# no ledger is written.
 sy_conflict() {
-  sy_ledger_write conflict -
-  log "warn sync $SY_ID $SY_K conflict"
+  [ "${2:-0}" = 0 ] && sy_ledger_write conflict "${1:--}"
+  log "warn sync $SY_ID $SY_K ${1:-conflict}"
   sy_note conflict
 }
 
@@ -368,9 +405,10 @@ sync_request() {
   SY_ID=; sy_src=
   if [ -n "$1" ] && [ "$1" != plan ]; then say "sync failed: '$1' is not plan"; return 2; fi
   if [ -r "$SY_REQ" ]; then
-    sy_kv=$(tr -d '\r' < "$SY_REQ" | awk -F '\t' '$1 == "GROUP" { g = $2 } $1 == "SRC" { s = $2 } $1 == "UNDO" { u = $2 }
-      END { print g "\t" (u == "1" ? "-undo" : s) }')
+    sy_kv=$(tr -d '\r' < "$SY_REQ" | awk -F '\t' '$1 == "GROUP" { g = $2 } $1 == "SRC" { s = $2 } $1 == "UNDO" { u = $2 } $1 == "FORCE" { f = $2 }
+      END { print g "\t" (f == "1" ? 1 : 0) "\t" (u == "1" ? "-undo" : s) }')
     SY_ID=${sy_kv%%"$TAB"*}; sy_src=${sy_kv#*"$TAB"}
+    SY_FORCE=${sy_src%%"$TAB"*}; sy_src=${sy_src#*"$TAB"}
   fi
   case $SY_ID in ''|*[!a-z0-9]*) sy_out failed; say "sync failed: no group in $SY_REQ"; return 2 ;; esac
   [ "$sy_src" = -undo ] && { sy_undo "$1"; return; }
@@ -395,11 +433,13 @@ sync_request() {
   sy_copy manual
   sy_crc=$?
   [ $sy_crc = 5 ] && [ $sy_linked = 0 ] && sy_conflict
+  [ $sy_crc = 6 ] && sy_conflict shrink "$sy_linked"
   unlock_snap
   case $sy_crc in
     0) sy_out done; say "sync: $SY_K copied from $SY_SRC to $SY_DST"; return 0 ;;
     4) log "skip sync $SY_ID $SY_DST open"; sy_note_error; sy_fail open; return 1 ;;
     5) sy_fail conflict; return 1 ;;
+    6) sy_fail shrink; return 1 ;;
   esac
   log "error sync $SY_ID $SY_WHY"
   sy_note_error
@@ -427,10 +467,10 @@ sy_undo() {
   MARKER=$R$RUN/restoring.$SY_DST
   echo $$ > "$MARKER"
   TITLE_FILES=; TITLE_WHY=; SY_PRE=0; SY_DST_H='*'
-  TITLE_ALLOW_EMPTY=1; TITLE_PRECHECK=sy_precheck
+  TITLE_ALLOW_EMPTY=1; TITLE_PRECHECK=sy_precheck; TITLE_MODE=exact
   restore_title "$SY_DST" "$SY_LP" "$SY_DST" "$SY_K"
   sy_crc=$?
-  TITLE_ALLOW_EMPTY=; TITLE_PRECHECK=
+  TITLE_ALLOW_EMPTY=; TITLE_PRECHECK=; TITLE_MODE=
   rm -f "$MARKER"; MARKER=
   if [ $sy_crc = 0 ]; then sy_ledger_write conflict undo || sy_crc=1; TITLE_WHY=${TITLE_WHY:-cannot write the ledger}; fi
   unlock_snap
@@ -503,7 +543,7 @@ sy_out_group() {
 # ---- the command ----
 
 cmd_sync() {
-  SY_FAIL=; SY_NOTED=0
+  SY_FAIL=; SY_NOTED=0; SY_FORCE=0
   case $1 in
     status) SY_ID=; sy_out status; say "sync status written to $SY_OUT"; return 0 ;;
     request) sync_request "$2" ;;
